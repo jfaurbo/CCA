@@ -1,0 +1,346 @@
+/**
+ * Interactive Simulation Timeline Scrubber & Exposure Window Bar (Stage 1a + Stage 1b).
+ *
+ * Manages Play/Pause, 1x / 10x / 60x / 300x playback speeds, manual scrubbing,
+ * Exposure Window [0, t_exp] + Tracker Handoff marker, and live AOU / dwell readouts.
+ */
+
+(function (global) {
+  "use strict";
+
+  function formatSignedHMS(seconds) {
+    const sign = seconds < 0 ? "−" : "+";
+    const abs = Math.abs(Math.round(seconds));
+    const h = Math.floor(abs / 3600);
+    const m = Math.floor((abs % 3600) / 60);
+    const s = abs % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${sign}${pad(h)}:${pad(m)}:${pad(s)}`;
+  }
+
+  function formatDurationCompact(seconds) {
+    const abs = Math.max(0, Math.round(seconds));
+    const h = Math.floor(abs / 3600);
+    const m = Math.floor((abs % 3600) / 60);
+    const s = abs % 60;
+    if (h > 0) {
+      return `${h}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
+    }
+    return `${m}m ${String(s).padStart(2, "0")}s`;
+  }
+
+  class TimelineController {
+    constructor(dom, callbacks = {}) {
+      this.dom = dom;
+      this.onTimeUpdate = callbacks.onTimeUpdate || (() => {});
+
+      this.result = null;
+      this.currentTimeS = 0;
+      this.isPlaying = false;
+      this.speedMultiplier = 60; // Default 60x (1 sim-min/s)
+      this.lastFrameTs = null;
+      this.animPhase = 0;
+      this.rafId = null;
+
+      this._bindControls();
+      this._startAnimationLoop();
+    }
+
+    setResult(result, preserveRelativePosition = true) {
+      const prevResult = this.result;
+      this.result = result;
+      const tl = result.timeline;
+
+      if (!prevResult || !preserveRelativePosition) {
+        const preWindow = Math.max(0, -tl.t_start_s);
+        this.currentTimeS = preWindow > 0 ? Math.max(tl.t_start_s, -preWindow * 0.35) : tl.t_start_s;
+      } else {
+        this.currentTimeS = Math.max(tl.t_start_s, Math.min(tl.t_end_s, this.currentTimeS));
+      }
+
+      this._syncScrubberBounds();
+      this._renderExposureWindowBar();
+      this._emitState();
+    }
+
+    togglePlay() {
+      if (!this.result) return;
+      const tl = this.result.timeline;
+      if (!this.isPlaying && this.currentTimeS >= tl.t_end_s - 0.5) {
+        this.currentTimeS = tl.t_start_s;
+      }
+      this.isPlaying = !this.isPlaying;
+      this.lastFrameTs = null;
+      this._updatePlayButton();
+    }
+
+    setPlaying(playing) {
+      this.isPlaying = Boolean(playing);
+      this.lastFrameTs = null;
+      this._updatePlayButton();
+    }
+
+    setSpeed(mult) {
+      this.speedMultiplier = mult;
+      for (const btn of this.dom.speedButtons) {
+        btn.classList.toggle("active", Number(btn.dataset.speed) === mult);
+      }
+    }
+
+    jumpToStart() {
+      if (!this.result) return;
+      this.currentTimeS = this.result.timeline.t_start_s;
+      this._emitState();
+    }
+
+    jumpToEntry() {
+      if (!this.result) return;
+      const tl = this.result.timeline;
+      this.currentTimeS = Math.max(tl.t_start_s, Math.min(tl.t_end_s, 0.0));
+      this._emitState();
+    }
+
+    computeSubmarineState(t_s = this.currentTimeS) {
+      if (!this.result) return null;
+      const tl = this.result.timeline;
+      const tr = this.result.tracking || null;
+      const clampedT = Math.max(tl.t_start_s, Math.min(tl.t_end_s, t_s));
+      const yKm = tl.y_entry_km + tl.v_km_s * clampedT;
+
+      let detected = false;
+      let status = "PRE_ENTRY";
+      let elapsedDwellS = 0;
+      let remainingDwellS = tl.t_exp_s;
+
+      if (this.result.delta_x_min_km <= 0) {
+        detected = false;
+        status = "BYPASSED";
+        elapsedDwellS = 0;
+        remainingDwellS = 0;
+      } else if (clampedT < 0) {
+        detected = false;
+        status = "PRE_ENTRY";
+        elapsedDwellS = 0;
+        remainingDwellS = tl.t_exp_s;
+      } else if (clampedT <= tl.t_exp_s) {
+        detected = true;
+        status = "DETECTED";
+        elapsedDwellS = clampedT;
+        remainingDwellS = Math.max(0, tl.t_exp_s - clampedT);
+      } else {
+        detected = false;
+        status = "CONTACT_LOST";
+        elapsedDwellS = tl.t_exp_s;
+        remainingDwellS = 0;
+      }
+
+      // Stage 1b live AOU radius [ASM-011]
+      const hasCue = this.result.delta_x_min_km > 0 && !this.result.has_coverage_gap;
+      let aouRadiusKm = 0;
+      let aouLocked = false;
+      if (tr && hasCue && clampedT >= 0) {
+        if (tr.handoff_pass && clampedT >= tr.t_handoff_s) {
+          aouRadiusKm = tr.r_aou_at_handoff_km;
+          aouLocked = true;
+        } else {
+          aouRadiusKm = tr.r0_aou_km + tl.v_km_s * clampedT;
+        }
+      }
+
+      return {
+        t_s: clampedT,
+        x_km: tl.x_track_km,
+        y_km: yKm,
+        detected,
+        status,
+        elapsed_dwell_s: elapsedDwellS,
+        remaining_dwell_s: remainingDwellS,
+        aou_radius_km: aouRadiusKm,
+        aou_locked: aouLocked,
+      };
+    }
+
+    _bindControls() {
+      this.dom.playBtn.addEventListener("click", () => this.togglePlay());
+      this.dom.resetBtn.addEventListener("click", () => {
+        this.setPlaying(false);
+        this.jumpToStart();
+      });
+      this.dom.jumpEntryBtn.addEventListener("click", () => {
+        this.jumpToEntry();
+      });
+
+      for (const btn of this.dom.speedButtons) {
+        btn.addEventListener("click", () => {
+          this.setSpeed(Number(btn.dataset.speed));
+        });
+      }
+
+      this.dom.scrubber.addEventListener("input", () => {
+        if (!this.result) return;
+        this.currentTimeS = Number(this.dom.scrubber.value);
+        this._emitState();
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (
+          e.code === "Space" &&
+          document.activeElement &&
+          !["INPUT", "TEXTAREA", "BUTTON"].includes(document.activeElement.tagName)
+        ) {
+          e.preventDefault();
+          this.togglePlay();
+        }
+      });
+    }
+
+    _startAnimationLoop() {
+      const tick = (nowTs) => {
+        if (this.lastFrameTs === null) {
+          this.lastFrameTs = nowTs;
+        }
+        const dtWallS = Math.min(0.1, (nowTs - this.lastFrameTs) / 1000);
+        this.lastFrameTs = nowTs;
+        this.animPhase += dtWallS;
+
+        if (this.result) {
+          const tl = this.result.timeline;
+          if (this.isPlaying) {
+            this.currentTimeS += dtWallS * this.speedMultiplier;
+            if (this.currentTimeS >= tl.t_end_s) {
+              this.currentTimeS = tl.t_end_s;
+              this.isPlaying = false;
+              this._updatePlayButton();
+            }
+            this._emitState();
+          } else {
+            const state = this.computeSubmarineState();
+            if (state && (state.detected || state.t_s >= 0)) {
+              this.onTimeUpdate(state, this.animPhase);
+            }
+          }
+        }
+
+        this.rafId = window.requestAnimationFrame(tick);
+      };
+      this.rafId = window.requestAnimationFrame(tick);
+    }
+
+    _updatePlayButton() {
+      this.dom.playBtn.classList.toggle("playing", this.isPlaying);
+      this.dom.playIcon.textContent = this.isPlaying ? "❚❚" : "▶";
+      this.dom.playLabel.textContent = this.isPlaying ? "Pause" : "Play";
+    }
+
+    _syncScrubberBounds() {
+      const tl = this.result.timeline;
+      this.dom.scrubber.min = String(tl.t_start_s);
+      this.dom.scrubber.max = String(tl.t_end_s);
+      this.dom.scrubber.step = String(Math.max(1, (tl.t_end_s - tl.t_start_s) / 1000));
+      this.dom.scrubber.value = String(this.currentTimeS);
+      this.dom.axisTStart.textContent = `Pre-entry (${formatSignedHMS(tl.t_start_s)})`;
+      this.dom.axisTEnd.textContent = `End (${formatSignedHMS(tl.t_end_s)})`;
+    }
+
+    _renderExposureWindowBar() {
+      const tl = this.result.timeline;
+      const tr = this.result.tracking || null;
+      const totalSpan = Math.max(1e-6, tl.t_end_s - tl.t_start_s);
+
+      if (this.result.delta_x_min_km <= 0) {
+        this.dom.exposureWindowFill.style.display = "none";
+        this.dom.markerEntry.style.display = "none";
+        this.dom.markerExit.style.display = "none";
+        if (this.dom.markerHandoff) this.dom.markerHandoff.style.display = "none";
+        this.dom.axisSummary.textContent =
+          "Coverage Gap: No passive detection cue (t_exp = 0) · Handoff FAIL";
+        return;
+      }
+
+      const entryPct = ((0 - tl.t_start_s) / totalSpan) * 100;
+      const exitPct = ((tl.t_exp_s - tl.t_start_s) / totalSpan) * 100;
+      const widthPct = Math.max(0.5, exitPct - entryPct);
+
+      this.dom.exposureWindowFill.style.display = "flex";
+      this.dom.exposureWindowFill.style.left = `${entryPct}%`;
+      this.dom.exposureWindowFill.style.width = `${widthPct}%`;
+      this.dom.exposureWindowLabel.textContent =
+        widthPct > 15 ? `Exposure (${formatDurationCompact(tl.t_exp_s)})` : "";
+
+      this.dom.markerEntry.style.display = "block";
+      this.dom.markerEntry.style.left = `${entryPct}%`;
+
+      this.dom.markerExit.style.display = "block";
+      this.dom.markerExit.style.left = `${exitPct}%`;
+      this.dom.markerExitLabel.textContent = `t_exp (${formatDurationCompact(tl.t_exp_s)})`;
+
+      // Stage 1b tracker handoff marker on Exposure Window Bar
+      if (this.dom.markerHandoff && tr) {
+        const hPct = ((tr.t_handoff_s - tl.t_start_s) / totalSpan) * 100;
+        const clampedPct = Math.max(2, Math.min(98, hPct));
+        this.dom.markerHandoff.style.display = "block";
+        this.dom.markerHandoff.style.left = `${clampedPct}%`;
+        this.dom.markerHandoff.className = `exposure-marker marker-handoff ${
+          tr.handoff_pass ? "handoff-pass" : "handoff-fail"
+        }`;
+        this.dom.markerHandoffLabel.textContent = tr.handoff_pass
+          ? `✓ Handoff (${formatDurationCompact(tr.t_handoff_s)})`
+          : `✕ ${tr.feasible ? "Late" : "Infeasible"}`;
+      }
+
+      this.dom.axisSummary.textContent = tr
+        ? tr.handoff_summary
+        : `Exposure Window: t = 0 → t = ${formatDurationCompact(tl.t_exp_s)}`;
+    }
+
+    _emitState() {
+      if (!this.result) return;
+      const tl = this.result.timeline;
+      const tr = this.result.tracking || null;
+      const state = this.computeSubmarineState(this.currentTimeS);
+
+      this.dom.scrubber.value = String(state.t_s);
+      const totalSpan = Math.max(1e-6, tl.t_end_s - tl.t_start_s);
+      const playheadPct = ((state.t_s - tl.t_start_s) / totalSpan) * 100;
+      this.dom.playheadNeedle.style.left = `${Math.max(0, Math.min(100, playheadPct))}%`;
+
+      this.dom.readoutSimTime.textContent = formatSignedHMS(state.t_s);
+      this.dom.readoutElapsed.textContent = formatDurationCompact(state.elapsed_dwell_s);
+      this.dom.readoutRemaining.textContent = formatDurationCompact(state.remaining_dwell_s);
+
+      if (this.dom.readoutAou) {
+        if (state.aou_radius_km <= 0) {
+          this.dom.readoutAou.textContent = "—";
+        } else {
+          this.dom.readoutAou.textContent = state.aou_locked
+            ? `${state.aou_radius_km.toFixed(1)} km (Locked)`
+            : `${state.aou_radius_km.toFixed(1)} km`;
+        }
+      }
+
+      const badge = this.dom.readoutStatus;
+      badge.className = "status-badge";
+      if (tr && tr.handoff_pass && state.t_s >= tr.t_handoff_s) {
+        badge.classList.add("status-handoff");
+        badge.textContent = "TRACKER LOCKED";
+      } else if (state.status === "DETECTED") {
+        badge.classList.add("status-detected");
+        badge.textContent = "BARRIER DETECT";
+      } else if (state.status === "CONTACT_LOST") {
+        badge.classList.add("status-lost");
+        badge.textContent = "CONTACT LOST";
+      } else if (state.status === "BYPASSED") {
+        badge.classList.add("status-bypassed");
+        badge.textContent = "BYPASSED (GAP)";
+      } else {
+        badge.classList.add("status-pre");
+        badge.textContent = "PRE-ENTRY";
+      }
+
+      this.onTimeUpdate(state, this.animPhase);
+    }
+  }
+
+  global.TimelineController = TimelineController;
+  global.TimelineFormatters = { formatSignedHMS, formatDurationCompact };
+})(window);
