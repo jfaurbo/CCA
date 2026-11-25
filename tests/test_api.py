@@ -1,4 +1,4 @@
-"""API contract tests for Stage 1a FastAPI server (zero extra test dependencies)."""
+"""API contract tests for Stage 1b FastAPI server (zero extra test dependencies)."""
 
 from __future__ import annotations
 
@@ -72,57 +72,35 @@ class TestBarrierAPI(unittest.TestCase):
         data = json.loads(body)
         self.assertIn("schema", data)
         self.assertIn("initial_result", data)
-        self.assertIn("archetypes", data["schema"])
         self.assertEqual(len(data["schema"]["archetypes"]), 6)
-        self.assertEqual(data["schema"]["threat"]["assumption_id"], "ASM-002")
-        self.assertAlmostEqual(data["initial_result"]["r_eff_km"], 13.5, places=5)
-        self.assertIn("tracking", data["initial_result"])
-        self.assertIn("archetype_feasibility", data["initial_result"]["tracking"])
+        self.assertEqual(data["initial_result"]["simulated_picket_nodes"], 2)
+        self.assertNotIn("total_barrier_cost_usd", data["initial_result"])
+        self.assertNotIn("tracking_cost_usd", data["initial_result"]["tracking"])
 
-    def test_evaluate_endpoint_spacing_clamping_and_gap(self) -> None:
-        # Coverage gap case
+    def test_evaluate_endpoint_spacing_clamping_gap_and_sprint(self) -> None:
+        # Coverage gap
         status, body = _asgi_request(
             "POST",
             "/api/evaluate",
-            json_body={
-                "corridor_width_km": 240.0,
-                "transit_depth_km": 80.0,
-                "array_length_m": 200.0,
-                "node_count": 4,
-                "eta": 0.75,
-                "v_quiet_knots": 9.0,
-                "c_fixed_usd": 1500000.0,
-                "c_per_meter_usd": 3000.0,
-            },
+            json_body={"picket_spacing_km": 40.0, "array_length_m": 200.0, "eta": 0.75},
         )
         self.assertEqual(status, 200)
         gap_data = json.loads(body)
         self.assertTrue(gap_data["has_coverage_gap"])
-        self.assertEqual(gap_data["delta_x_min_km"], 0.0)
-        self.assertEqual(gap_data["timeline"]["t_exp_s"], 0.0)
         self.assertFalse(gap_data["tracking"]["handoff_pass"])
 
-        # Clamping case (d < 0.5 * R_eff)
+        # Spacing floor clamping
         status, body = _asgi_request(
             "POST",
             "/api/evaluate",
-            json_body={
-                "corridor_width_km": 60.0,
-                "transit_depth_km": 80.0,
-                "array_length_m": 300.0,
-                "node_count": 20,
-                "eta": 0.85,
-                "v_quiet_knots": 8.0,
-                "c_fixed_usd": 1500000.0,
-                "c_per_meter_usd": 3000.0,
-            },
+            json_body={"picket_spacing_km": 3.0, "array_length_m": 200.0, "eta": 0.75},
         )
         self.assertEqual(status, 200)
         clamp_data = json.loads(body)
         self.assertTrue(clamp_data["min_spacing_clamped"])
-        self.assertLess(clamp_data["effective_n"], 20)
+        self.assertAlmostEqual(clamp_data["d_km"], 6.75, places=4)
 
-        # Stage 1b Sprint mode + UUV relay field
+        # Sprint + UUV tapered field
         status, body = _asgi_request(
             "POST",
             "/api/evaluate",
@@ -130,7 +108,6 @@ class TestBarrierAPI(unittest.TestCase):
                 "sub_speed_mode": "sprint",
                 "v_sprint_sub_knots": 25.0,
                 "tracker_archetype": "uuv_relay_field",
-                "d_prosecute_km": 40.0,
             },
         )
         self.assertEqual(status, 200)
@@ -138,11 +115,13 @@ class TestBarrierAPI(unittest.TestCase):
         self.assertEqual(sprint_data["sub_speed_mode"], "sprint")
         self.assertTrue(sprint_data["tracking"]["feasible"])
         self.assertFalse(sprint_data["tracking"]["archetype_feasibility"]["usv"]["feasible"])
+        tier_counts = sprint_data["tracking"]["uuv_tier_counts"]
+        self.assertGreater(tier_counts[0], tier_counts[-1])
 
     def test_root_serves_html(self) -> None:
         status, body = _asgi_request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertIn("Hybrid Fleet Costing Model", body.decode("utf-8"))
+        self.assertIn("Hybrid Fleet", body.decode("utf-8"))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 """First-principles passive detection barrier & timeline calculation engine.
 
-Pure Python calculation module with zero web/HTTP dependencies. All hardcoded
-constants and simplifications are tagged with their ASSUMPTIONS.md IDs.
+Pure Python calculation module with zero web/HTTP dependencies.
+Simulates the canonical 2-sensor picket unit cell (P-01, P-02) separated by
+spacing d [ASM-017], with cost calculations deferred to Stage 2+ [ASM-007].
 """
 
 from __future__ import annotations
@@ -15,13 +16,11 @@ from backend.assumptions import (
     COOKIE_CUTTER_PD_OUTSIDE,
     DEFAULT_ALPHA,
     DEFAULT_ARRAY_LENGTH_M,
-    DEFAULT_C_FIXED_USD,
-    DEFAULT_C_PER_METER_USD,
     DEFAULT_CORRIDOR_WIDTH_KM,
     DEFAULT_ETA,
     DEFAULT_K_ACOUSTIC_SPRINT,
     DEFAULT_L_BASE_M,
-    DEFAULT_NODE_COUNT,
+    DEFAULT_PICKET_SPACING_KM,
     DEFAULT_R_BASE_KM,
     DEFAULT_TRANSIT_DEPTH_KM,
     DEFAULT_V_QUIET_KNOTS,
@@ -34,17 +33,15 @@ from backend.assumptions import (
 
 @dataclass(frozen=True)
 class BarrierInput:
-    """Deterministic Stage 1a/1b barrier input snapshot (point estimates from ParamRange)."""
+    """Deterministic Stage 1a/1b barrier input snapshot (canonical 2-sensor unit cell)."""
 
-    corridor_width_km: float = DEFAULT_CORRIDOR_WIDTH_KM.value
-    transit_depth_km: float = DEFAULT_TRANSIT_DEPTH_KM.value
-    array_length_m: float = DEFAULT_ARRAY_LENGTH_M.value
-    node_count: int = int(DEFAULT_NODE_COUNT.value)
+    corridor_width_km: float = DEFAULT_CORRIDOR_WIDTH_KM.value  # [ASM-017] Corridor sizing reference
+    transit_depth_km: float = DEFAULT_TRANSIT_DEPTH_KM.value  # [ASM-019] Visualization horizon
+    picket_spacing_km: float = DEFAULT_PICKET_SPACING_KM.value  # [ASM-017] Spacing d between P-01 & P-02
+    array_length_m: float = DEFAULT_ARRAY_LENGTH_M.value  # [ASM-003]
     eta: float = DEFAULT_ETA.value  # [ASM-005]
     v_quiet_knots: float = DEFAULT_V_QUIET_KNOTS.value  # [SIMP-001]
-    c_fixed_usd: float = DEFAULT_C_FIXED_USD.value  # [ASM-007]
-    c_per_meter_usd: float = DEFAULT_C_PER_METER_USD.value  # [ASM-007]
-    # [ASM-003] Passive array scaling constants (configurable for future sweeps)
+    # [ASM-003] Passive array scaling constants
     r_base_km: float = DEFAULT_R_BASE_KM.value
     l_base_m: float = DEFAULT_L_BASE_M.value
     alpha: float = DEFAULT_ALPHA.value
@@ -52,13 +49,11 @@ class BarrierInput:
     sub_speed_mode: str = "quiet"
     v_sprint_sub_knots: float = DEFAULT_V_SPRINT_SUB_KNOTS.value
     k_acoustic_sprint: float = DEFAULT_K_ACOUSTIC_SPRINT.value
-    # Optional Stage 1b prosecution depth to ensure simulation timeline spans D_prosecute
-    min_downstream_depth_km: float = 0.0
 
 
 @dataclass(frozen=True)
 class NodePosition:
-    """Geographic (planar 2D km) placement of a homogeneous passive sensor node."""
+    """Planar 2D km placement of a canonical picket sensor node (centered around x=0)."""
 
     index: int
     label: str
@@ -68,7 +63,7 @@ class NodePosition:
 
 @dataclass(frozen=True)
 class OverlapLens:
-    """Shaded intersection lens between two adjacent R_eff detection circles."""
+    """Shaded intersection lens between P-01 and P-02 R_eff detection circles."""
 
     left_index: int
     right_index: int
@@ -94,7 +89,7 @@ class TimelineSpec:
 
     x_track_km: float
     saddle_left_index: int
-    saddle_right_index: int | None
+    saddle_right_index: int
     y_picket_km: float
     y_start_km: float
     y_entry_km: float
@@ -113,7 +108,7 @@ class TimelineSpec:
 
 @dataclass(frozen=True)
 class BarrierResult:
-    """Complete Stage 1a physics, geometry, timeline, and costing output."""
+    """Complete canonical 2-sensor passive barrier physics, geometry, and timeline output."""
 
     inputs: BarrierInput
     # Speed mode & acoustic factor [SIMP-001, ASM-009]
@@ -126,10 +121,10 @@ class BarrierResult:
     pd_inside: float
     pd_outside: float
     array_gain_delta_db: float
-    # Barrier geometry
-    requested_n: int
-    effective_n: int
-    max_allowed_n: int
+    # Canonical 2-sensor barrier geometry [ASM-006, ASM-017]
+    simulated_picket_nodes: int
+    equivalent_corridor_nodes: int
+    total_corridor_array_length_m: float
     d_raw_km: float
     d_km: float
     d_min_floor_km: float
@@ -142,12 +137,6 @@ class BarrierResult:
     overlap_lenses: list[OverlapLens]
     # Timeline
     timeline: TimelineSpec
-    # Cost & hardware sizing
-    cost_per_node_fixed_usd: float
-    cost_per_node_array_usd: float
-    cost_per_node_usd: float
-    total_array_length_m: float
-    total_barrier_cost_usd: float
     # Diagnostics
     warnings: list[ModelWarning]
 
@@ -162,10 +151,7 @@ def compute_nominal_range_km(
     l_base_m: float = DEFAULT_L_BASE_M.value,
     alpha: float = DEFAULT_ALPHA.value,
 ) -> float:
-    """Compute nominal passive detection range R_nom from array length L [ASM-003].
-
-    Formula: R_nom = R_base * (L / L_base) ** alpha
-    """
+    """Compute nominal passive detection range R_nom from array length L [ASM-003]."""
     if array_length_m <= 0.0:
         raise ValueError("array_length_m must be strictly positive.")
     if r_base_km <= 0.0 or l_base_m <= 0.0:
@@ -174,37 +160,29 @@ def compute_nominal_range_km(
 
 
 def compute_effective_range_km(r_nom_km: float, eta: float) -> float:
-    """Apply reduced-order confidence derating factor η [ASM-005].
-
-    Formula: R_eff = eta * R_nom
-    """
+    """Apply reduced-order confidence derating factor η [ASM-005]."""
     if not (0.0 < eta <= 1.0):
         raise ValueError("eta must be in (0.0, 1.0].")
     return eta * r_nom_km
 
 
 def compute_worst_case_chord_km(r_eff_km: float, spacing_km: float) -> float:
-    """Compute perpendicular minimum exposure chord Δx_min at saddle offset d/2 [ASM-006].
-
-    Formula: Δx_min = 2 * sqrt(max(0, R_eff^2 - (d/2)^2))
-    """
+    """Compute perpendicular minimum exposure chord Δx_min at saddle offset d/2 [ASM-006]."""
     half_d = spacing_km / 2.0
     radicand = (r_eff_km * r_eff_km) - (half_d * half_d)
     return 2.0 * math.sqrt(max(0.0, radicand))
 
 
 def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
-    """Evaluate the complete Stage 1a passive barrier physics, geometry, and cost model."""
+    """Evaluate the canonical 2-sensor passive barrier physics and timeline model."""
     if inputs.corridor_width_km <= 0.0:
         raise ValueError("corridor_width_km must be strictly positive.")
     if inputs.transit_depth_km <= 0.0:
         raise ValueError("transit_depth_km must be strictly positive.")
-    if inputs.node_count < 1:
-        raise ValueError("node_count must be at least 1.")
+    if inputs.picket_spacing_km <= 0.0:
+        raise ValueError("picket_spacing_km must be strictly positive.")
     if inputs.v_quiet_knots <= 0.0 or inputs.v_sprint_sub_knots <= 0.0:
         raise ValueError("Submarine speeds must be strictly positive.")
-    if inputs.c_fixed_usd < 0.0 or inputs.c_per_meter_usd < 0.0:
-        raise ValueError("Cost parameters must be non-negative.")
     if inputs.sub_speed_mode not in ("quiet", "sprint"):
         raise ValueError("sub_speed_mode must be 'quiet' or 'sprint'.")
 
@@ -229,55 +207,29 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
     r_eff_km = compute_effective_range_km(r_nom_km=r_nom_km, eta=inputs.eta)
     array_gain_delta_db = 10.0 * math.log10(inputs.array_length_m / inputs.l_base_m)
 
-    # 2. Barrier spacing and minimum spacing floor d >= 0.5 * R_eff [ASM-006]
-    w_km = inputs.corridor_width_km
-    d_km_box = inputs.transit_depth_km
-    requested_n = int(inputs.node_count)
-    d_raw_km = w_km / requested_n
-    d_min_floor_km = MIN_SPACING_TO_REFF_RATIO * r_eff_km  # [ASM-006]
-    max_allowed_n = max(1, int(math.floor(w_km / d_min_floor_km))) if d_min_floor_km > 0.0 else requested_n
-
+    # 2. Spacing floor d >= 0.5 * R_eff and gap check d >= 2 * R_eff [ASM-006, ASM-017]
+    d_raw_km = inputs.picket_spacing_km
+    d_min_floor_km = MIN_SPACING_TO_REFF_RATIO * r_eff_km
     min_spacing_clamped = False
     if d_raw_km < d_min_floor_km:
         min_spacing_clamped = True
-        effective_n = min(requested_n, max_allowed_n)
-        d_layout_km = w_km / effective_n
-        if d_layout_km < d_min_floor_km:
-            # Only reachable if corridor width W itself is smaller than 0.5 * R_eff
-            d_effective_km = d_min_floor_km
-            warnings.append(
-                ModelWarning(
-                    code="CORRIDOR_NARROWER_THAN_FLOOR",
-                    severity="warning",
-                    assumption_id="ASM-006",
-                    message=(
-                        f"Corridor width W ({w_km:.1f} km) is narrower than the minimum "
-                        f"spacing floor 0.5·R_eff ({d_min_floor_km:.2f} km). Holding N_eff=1 "
-                        f"and clamping chord spacing to {d_effective_km:.2f} km."
-                    ),
-                )
+        d_km = d_min_floor_km
+        warnings.append(
+            ModelWarning(
+                code="MIN_SPACING_CLAMPED",
+                severity="warning",
+                assumption_id="ASM-006",
+                message=(
+                    f"Requested spacing d={d_raw_km:.1f} km < 0.5·R_eff ({d_min_floor_km:.1f} km). "
+                    f"Clamped to d={d_km:.1f} km to enforce minimum spacing floor."
+                ),
             )
-        else:
-            d_effective_km = d_layout_km
-            warnings.append(
-                ModelWarning(
-                    code="MIN_SPACING_CLAMPED",
-                    severity="warning",
-                    assumption_id="ASM-006",
-                    message=(
-                        f"Requested N={requested_n} yields raw spacing d={d_raw_km:.2f} km "
-                        f"< 0.5·R_eff ({d_min_floor_km:.2f} km). Clamped to N_eff={effective_n} "
-                        f"(d={d_effective_km:.2f} km) to enforce minimum spacing floor."
-                    ),
-                )
-            )
+        )
     else:
-        effective_n = requested_n
-        d_layout_km = d_raw_km
-        d_effective_km = d_raw_km
+        d_km = d_raw_km
 
-    d_over_r_eff = d_effective_km / r_eff_km if r_eff_km > 0.0 else float("inf")
-    has_coverage_gap = d_effective_km >= (GAP_SPACING_TO_REFF_RATIO * r_eff_km)  # [ASM-006]
+    d_over_r_eff = d_km / r_eff_km if r_eff_km > 0.0 else float("inf")
+    has_coverage_gap = d_km >= (GAP_SPACING_TO_REFF_RATIO * r_eff_km)
     if has_coverage_gap:
         warnings.append(
             ModelWarning(
@@ -285,55 +237,39 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
                 severity="critical",
                 assumption_id="ASM-006",
                 message=(
-                    f"Coverage gap detected: spacing d={d_effective_km:.2f} km >= "
-                    f"2·R_eff ({2.0 * r_eff_km:.2f} km). Threat can transit midpoint saddle "
-                    f"undetected (Δx_min = 0.0 km, t_exp = 0)."
+                    f"Coverage gap detected: spacing d={d_km:.1f} km >= 2·R_eff "
+                    f"({2.0 * r_eff_km:.1f} km). Submarine transits midpoint saddle undetected."
                 ),
             )
         )
 
-    # 3. Linear picket node placement & overlap lenses [ASM-006]
-    y_picket_km = d_km_box / 2.0
+    # 3. Canonical 2-sensor picket placement centered at x = 0 [ASM-017]
+    # Picket sits at 35% of transit depth D so downstream water provides generous tracking space
+    d_box_km = inputs.transit_depth_km
+    y_picket_km = 0.35 * d_box_km
     nodes = [
-        NodePosition(
-            index=i,
-            label=f"P-{i + 1:02d}",
-            x_km=(i + 0.5) * d_layout_km,
-            y_km=y_picket_km,
-        )
-        for i in range(effective_n)
+        NodePosition(index=0, label="P-01", x_km=-d_km / 2.0, y_km=y_picket_km),
+        NodePosition(index=1, label="P-02", x_km=+d_km / 2.0, y_km=y_picket_km),
     ]
 
+    delta_x_min_km = compute_worst_case_chord_km(r_eff_km=r_eff_km, spacing_km=d_km)
+    overlap_depth_km = max(0.0, (2.0 * r_eff_km) - d_km)
+
     overlap_lenses: list[OverlapLens] = []
-    if effective_n >= 2 and d_layout_km < (2.0 * r_eff_km):
-        lens_chord_km = compute_worst_case_chord_km(r_eff_km=r_eff_km, spacing_km=d_layout_km)
-        lens_width_km = max(0.0, (2.0 * r_eff_km) - d_layout_km)
-        for i in range(effective_n - 1):
-            mid_x = 0.5 * (nodes[i].x_km + nodes[i + 1].x_km)
-            overlap_lenses.append(
-                OverlapLens(
-                    left_index=i,
-                    right_index=i + 1,
-                    mid_x_km=mid_x,
-                    y_km=y_picket_km,
-                    chord_height_km=lens_chord_km,
-                    lens_width_km=lens_width_km,
-                )
+    if d_km < (2.0 * r_eff_km):
+        overlap_lenses.append(
+            OverlapLens(
+                left_index=0,
+                right_index=1,
+                mid_x_km=0.0,
+                y_km=y_picket_km,
+                chord_height_km=delta_x_min_km,
+                lens_width_km=overlap_depth_km,
             )
+        )
 
-    # 4. Worst-case crossing chord & transit exposure window [ASM-006, SIMP-001, ASM-009]
-    if effective_n >= 2:
-        saddle_left_index = (effective_n - 1) // 2
-        saddle_right_index: int | None = saddle_left_index + 1
-        x_track_km = 0.5 * (nodes[saddle_left_index].x_km + nodes[saddle_right_index].x_km)
-    else:
-        saddle_left_index = 0
-        saddle_right_index = None
-        x_track_km = min(w_km, nodes[0].x_km + (d_layout_km / 2.0))
-
-    delta_x_min_km = compute_worst_case_chord_km(r_eff_km=r_eff_km, spacing_km=d_effective_km)
-    overlap_depth_km = max(0.0, (2.0 * r_eff_km) - d_effective_km)
-
+    # 4. Worst-case saddle crossing timeline anchored at t = 0 [ASM-006, SIMP-001, ASM-009]
+    x_track_km = 0.0
     v_km_h = v_sub_knots * KNOTS_TO_KMH
     v_km_s = v_km_h / 3600.0
     t_exp_s = delta_x_min_km / v_km_s
@@ -343,28 +279,13 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
     y_entry_km = y_picket_km - (delta_x_min_km / 2.0)
     y_exit_km = y_picket_km + (delta_x_min_km / 2.0)
 
-    # Ensure downstream box depth spans Stage 1b prosecution depth when supplied
-    effective_box_bottom_km = max(d_km_box, y_picket_km + inputs.min_downstream_depth_km)
-
-    if y_entry_km < 0.0 or y_exit_km > effective_box_bottom_km:
-        margin_km = 0.15 * max(d_km_box, r_eff_km)
+    if y_entry_km < 0.0 or y_exit_km > d_box_km:
+        margin_km = 0.15 * max(d_box_km, r_eff_km)
         y_start_km = min(0.0, y_entry_km - margin_km)
-        y_end_km = max(effective_box_bottom_km, y_exit_km + margin_km)
-        warnings.append(
-            ModelWarning(
-                code="DEPTH_EXCEEDED",
-                severity="info",
-                assumption_id="ASM-006",
-                message=(
-                    f"Exposure chord Δx_min ({delta_x_min_km:.1f} km) exceeds transit depth "
-                    f"D ({d_km_box:.1f} km). Increase D to view full pre-entry and post-exit "
-                    f"segments inside the water bounding box."
-                ),
-            )
-        )
+        y_end_km = max(d_box_km, y_exit_km + margin_km)
     else:
         y_start_km = 0.0
-        y_end_km = effective_box_bottom_km
+        y_end_km = d_box_km
 
     t_start_s = (y_start_km - y_entry_km) / v_km_s
     t_entry_s = 0.0
@@ -373,8 +294,8 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
 
     timeline = TimelineSpec(
         x_track_km=x_track_km,
-        saddle_left_index=saddle_left_index,
-        saddle_right_index=saddle_right_index,
+        saddle_left_index=0,
+        saddle_right_index=1,
         y_picket_km=y_picket_km,
         y_start_km=y_start_km,
         y_entry_km=y_entry_km,
@@ -391,12 +312,9 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
         t_exp_hours=t_exp_hours,
     )
 
-    # 5. Parametric Cost Heuristic [ASM-007]
-    cost_per_node_fixed_usd = inputs.c_fixed_usd
-    cost_per_node_array_usd = inputs.c_per_meter_usd * inputs.array_length_m
-    cost_per_node_usd = cost_per_node_fixed_usd + cost_per_node_array_usd
-    total_array_length_m = effective_n * inputs.array_length_m
-    total_barrier_cost_usd = effective_n * cost_per_node_usd
+    # Calculated corridor-scale picket count for outputs [ASM-017]
+    equivalent_corridor_nodes = max(2, int(math.ceil(inputs.corridor_width_km / d_km)))
+    total_corridor_array_length_m = equivalent_corridor_nodes * inputs.array_length_m
 
     return BarrierResult(
         inputs=inputs,
@@ -408,11 +326,11 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
         pd_inside=COOKIE_CUTTER_PD_INSIDE,  # [ASM-004]
         pd_outside=COOKIE_CUTTER_PD_OUTSIDE,  # [ASM-004]
         array_gain_delta_db=array_gain_delta_db,
-        requested_n=requested_n,
-        effective_n=effective_n,
-        max_allowed_n=max_allowed_n,
+        simulated_picket_nodes=2,
+        equivalent_corridor_nodes=equivalent_corridor_nodes,
+        total_corridor_array_length_m=total_corridor_array_length_m,
         d_raw_km=d_raw_km,
-        d_km=d_effective_km,
+        d_km=d_km,
         d_min_floor_km=d_min_floor_km,
         d_over_r_eff=d_over_r_eff,
         overlap_depth_km=overlap_depth_km,
@@ -422,11 +340,6 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
         nodes=nodes,
         overlap_lenses=overlap_lenses,
         timeline=timeline,
-        cost_per_node_fixed_usd=cost_per_node_fixed_usd,
-        cost_per_node_array_usd=cost_per_node_array_usd,
-        cost_per_node_usd=cost_per_node_usd,
-        total_array_length_m=total_array_length_m,
-        total_barrier_cost_usd=total_barrier_cost_usd,
         warnings=warnings,
     )
 

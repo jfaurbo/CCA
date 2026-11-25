@@ -1,8 +1,10 @@
 /**
- * Stage 1a + Stage 1b Application Orchestrator.
+ * Stage 1b Application Orchestrator.
  *
- * Strictly delegates all physics, geometry, feasibility, behind-picket distribution,
- * AOU growth, handoff pass/fail, and costing math to the Python FastAPI backend.
+ * - Manages 4 right-panel tabs (Threat, Capabilities, Outputs, Setup).
+ * - Clickable canvas elements automatically switch tabs & expand the matching dropdown.
+ * - Each tracking archetype is an expandable dropdown with ONLY its own controls.
+ * - All physics, feasibility, handoff, and calculated behind-picket sizing live in Python.
  */
 
 (function () {
@@ -23,17 +25,17 @@
       format: (v) => `${Number(v).toFixed(0)} km`,
       parse: (v) => Number(v),
     },
+    picket_spacing_km: {
+      input: $("slider-picket-spacing"),
+      label: $("val-picket-spacing"),
+      format: (v) => `${Number(v).toFixed(1)} km`,
+      parse: (v) => Number(v),
+    },
     array_length_m: {
       input: $("slider-array-length"),
       label: $("val-array-length"),
       format: (v) => `${Number(v).toFixed(0)} m`,
       parse: (v) => Number(v),
-    },
-    node_count: {
-      input: $("slider-node-count"),
-      label: $("val-node-count"),
-      format: (v) => `${Number(v).toFixed(0)} ${Number(v) === 1 ? "node" : "nodes"}`,
-      parse: (v) => Math.round(Number(v)),
     },
     eta: {
       input: $("slider-eta"),
@@ -59,71 +61,16 @@
       format: (v) => `${Number(v).toFixed(2)}×`,
       parse: (v) => Number(v),
     },
-    c_fixed_usd: {
-      input: $("slider-c-fixed"),
-      label: $("val-c-fixed"),
-      format: (v) => `$${(Number(v) / 1e6).toFixed(2)}M`,
-      parse: (v) => Number(v),
-    },
-    c_per_meter_usd: {
-      input: $("slider-c-per-meter"),
-      label: $("val-c-per-meter"),
-      format: (v) => `$${Math.round(Number(v)).toLocaleString("en-US")}/m`,
-      parse: (v) => Number(v),
-    },
-    d_prosecute_km: {
-      input: $("slider-d-prosecute"),
-      label: $("val-d-prosecute"),
-      format: (v) => `${Number(v).toFixed(0)} km`,
-      parse: (v) => Number(v),
-    },
     r0_aou_km: {
       input: $("slider-r0-aou"),
       label: $("val-r0-aou"),
       format: (v) => `${Number(v).toFixed(1)} km`,
       parse: (v) => Number(v),
     },
-  };
-
-  const ARCH_SLIDERS = {
-    v_sprint_knots: {
-      row: $("row-trk-vsprint"),
-      input: $("slider-trk-vsprint"),
-      labelEl: $("lbl-trk-vsprint"),
-      valueEl: $("val-trk-vsprint"),
-      format: (v) => `${Number(v).toFixed(0)} kt`,
-      parse: (v) => Number(v),
-    },
-    v_track_knots: {
-      row: $("row-trk-vtrack"),
-      input: $("slider-trk-vtrack"),
-      labelEl: $("lbl-trk-vtrack"),
-      valueEl: $("val-trk-vtrack"),
-      format: (v) => `${Number(v).toFixed(1)} kt`,
-      parse: (v) => Number(v),
-    },
-    r_track_km: {
-      row: $("row-trk-rtrack"),
-      input: $("slider-trk-rtrack"),
-      labelEl: $("lbl-trk-rtrack"),
-      valueEl: $("val-trk-rtrack"),
-      format: (v) => `${Number(v).toFixed(1)} km`,
-      parse: (v) => Number(v),
-    },
-    n_station: {
-      row: $("row-trk-nstation"),
-      input: $("slider-trk-nstation"),
-      labelEl: $("lbl-trk-nstation"),
-      valueEl: $("val-trk-nstation"),
-      format: (v, unit) => `${Math.round(Number(v))} ${unit || ""}`.trim(),
-      parse: (v) => Math.round(Number(v)),
-    },
-    standby_offset_km: {
-      row: $("row-trk-standby"),
-      input: $("slider-trk-standby"),
-      labelEl: $("lbl-trk-standby"),
-      valueEl: $("val-trk-standby"),
-      format: (v) => `${Number(v).toFixed(0)} km`,
+    t_cue_min: {
+      input: $("slider-t-cue"),
+      label: $("val-t-cue"),
+      format: (v) => `${Number(v).toFixed(1)} min`,
       parse: (v) => Number(v),
     },
   };
@@ -131,12 +78,63 @@
   let defaultSchema = null;
   let subSpeedMode = "quiet";
   let selectedArchetypeId = "usv";
-  let archetypeOverrides = {}; // Per-archetype user-tuned slider values
+  let picketOpen = false;
+  let archetypeValues = {}; // { [archId]: { v_sprint_knots, v_track_knots, r_track_km, standby_offset_km } }
   let showStage1bOverlay = true;
   let evalRequestSeq = 0;
   let debounceTimer = null;
 
-  // Initialize Canvas Renderer and register Stage 1b Overlay Hook
+  /* ---------------- Tab Management ---------------- */
+  const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
+  const tabPanes = {
+    threat: $("tab-threat"),
+    capabilities: $("tab-capabilities"),
+    outputs: $("tab-outputs"),
+    setup: $("tab-setup"),
+  };
+
+  function activateTab(tabName) {
+    for (const btn of tabButtons) {
+      const isMatch = btn.dataset.tab === tabName;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-selected", String(isMatch));
+    }
+    for (const [name, pane] of Object.entries(tabPanes)) {
+      const isMatch = name === tabName;
+      pane.hidden = !isMatch;
+      pane.classList.toggle("active", isMatch);
+    }
+  }
+
+  for (const btn of tabButtons) {
+    btn.addEventListener("click", () => activateTab(btn.dataset.tab));
+  }
+
+  function pulseElement(el) {
+    if (!el) return;
+    el.classList.remove("highlight-pulse");
+    void el.offsetWidth;
+    el.classList.add("highlight-pulse");
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    window.setTimeout(() => el.classList.remove("highlight-pulse"), 1100);
+  }
+
+  function setPicketAccordionOpen(open) {
+    picketOpen = Boolean(open);
+    const item = $("accordion-picket");
+    const body = $("body-picket");
+    const btn = $("btn-toggle-picket");
+    item.classList.toggle("open", picketOpen);
+    body.hidden = !picketOpen;
+    btn.setAttribute("aria-expanded", String(picketOpen));
+  }
+
+  $("btn-toggle-picket").addEventListener("click", () => {
+    setPicketAccordionOpen(!picketOpen);
+    renderer.setSelectedEntity("picket");
+  });
+
+  /* ---------------- Canvas Renderer & Click-to-Configure ---------------- */
   const renderer = new window.BarrierCanvasRenderer(
     $("barrier-canvas"),
     $("canvas-viewport"),
@@ -144,6 +142,22 @@
     {
       onZoomChange: (pct) => {
         $("zoom-readout").textContent = `${pct}%`;
+      },
+      onElementClick: (hit) => {
+        if (hit.type === "threat") {
+          activateTab("threat");
+          pulseElement($("card-threat"));
+        } else if (hit.type === "picket") {
+          activateTab("capabilities");
+          setPicketAccordionOpen(true);
+          pulseElement($("accordion-picket"));
+        } else if (hit.type === "tracker") {
+          activateTab("capabilities");
+          const cardEl = document.getElementById(`acc-arch-${selectedArchetypeId}`);
+          pulseElement(cardEl);
+        } else if (hit.type === "setup") {
+          activateTab("setup");
+        }
       },
     }
   );
@@ -154,7 +168,13 @@
     }
   });
 
-  // Initialize Timeline Controller
+  $("header-threat-pill").addEventListener("click", () => {
+    activateTab("threat");
+    renderer.setSelectedEntity("threat");
+    pulseElement($("card-threat"));
+  });
+
+  /* ---------------- Timeline Controller ---------------- */
   const timeline = new window.TimelineController(
     {
       playBtn: $("btn-play-pause"),
@@ -188,13 +208,6 @@
     }
   );
 
-  function formatUsdCompact(usd) {
-    if (usd >= 1e9) return `$${(usd / 1e9).toFixed(2)}B`;
-    if (usd >= 1e6) return `$${(usd / 1e6).toFixed(2)}M`;
-    if (usd >= 1e3) return `$${(usd / 1e3).toFixed(1)}k`;
-    return `$${usd.toFixed(0)}`;
-  }
-
   function formatHeroTime(seconds) {
     if (seconds <= 0) return "0m 00s";
     const h = Math.floor(seconds / 3600);
@@ -202,6 +215,13 @@
     const s = Math.round(seconds % 60);
     if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
     return `${m}m ${String(s).padStart(2, "0")}s`;
+  }
+
+  function formatParamValue(val, unit) {
+    const n = Number(val);
+    if (unit === "kt") return `${n >= 100 ? n.toFixed(0) : n.toFixed(1)} kt`;
+    if (unit === "km") return `${n.toFixed(1)} km`;
+    return `${n} ${unit || ""}`.trim();
   }
 
   function updateSpeedModeUI() {
@@ -219,93 +239,143 @@
     $("label-mode-sprint").textContent = `${vSprint.toFixed(1)} kt · ${kAc.toFixed(2)}× passive`;
   }
 
-  function configureArchetypeSliders(archId) {
-    if (!defaultSchema || !defaultSchema.archetypes[archId]) return;
-    const arch = defaultSchema.archetypes[archId];
-    const saved = archetypeOverrides[archId] || {};
-
-    $("archetype-summary").textContent = arch.summary;
-
-    for (const [paramKey, cfg] of Object.entries(ARCH_SLIDERS)) {
-      const spec = arch.params[paramKey];
-      if (!spec) {
-        cfg.row.hidden = true;
-        continue;
-      }
-      cfg.row.hidden = false;
-      cfg.input.min = String(spec.min_val);
-      cfg.input.max = String(spec.max_val);
-      cfg.input.step = String(spec.step);
-      const val = saved[paramKey] !== undefined ? saved[paramKey] : spec.value;
-      cfg.input.value = String(val);
-      cfg.labelEl.innerHTML = `${spec.label} <span class="asm-mini">${spec.assumption_id}</span>`;
-      cfg.valueEl.textContent = cfg.format(val, spec.unit);
-    }
-  }
-
-  function renderArchetypeCards(feasibilityMap) {
-    if (!defaultSchema) return;
-    const grid = $("archetype-grid");
-    grid.innerHTML = "";
-
-    for (const [archId, arch] of Object.entries(defaultSchema.archetypes)) {
-      const feas = feasibilityMap ? feasibilityMap[archId] : null;
-      const isSelected = archId === selectedArchetypeId;
-      const isFeasible = feas ? feas.feasible : true;
-
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "archetype-card";
-      if (isSelected) btn.classList.add("selected");
-      if (!isFeasible) btn.classList.add("infeasible");
-
-      // Grey out and disable infeasible non-selected options [ASM-010]
-      if (!isFeasible && !isSelected) {
-        btn.disabled = true;
-      }
-
-      btn.title = !isFeasible
-        ? feas.reason
-        : `${arch.name} (${arch.assumption_id}) — ${feas ? feas.reason : "Feasible"}`;
-
-      const specBadge = arch.speculative
-        ? `<span class="spec-badge" title="Experimental / speculative high-cost [ASM-015]">SPEC</span>`
-        : "";
-      const reasonHtml = !isFeasible
-        ? `<div class="arch-reason-tag">${feas.reason}</div>`
-        : `<div class="arch-meta">R_eff ${feas ? feas.r_track_eff_km.toFixed(1) : arch.params.r_track_km.value.toFixed(1)} km · ${arch.assumption_id}</div>`;
-
-      btn.innerHTML =
-        `<div class="arch-card-top">` +
-        `<span class="arch-name">${arch.short_name}</span>` +
-        specBadge +
-        `</div>` +
-        reasonHtml;
-
-      btn.addEventListener("click", () => {
-        if (!isFeasible && !isSelected) return;
-        selectedArchetypeId = archId;
-        configureArchetypeSliders(archId);
-        evaluateCurrentInputs();
-      });
-
-      grid.appendChild(btn);
-    }
-  }
-
-  function updateAllSliderLabels() {
+  function updateGlobalLabels() {
     for (const cfg of Object.values(GLOBAL_SLIDERS)) {
       cfg.label.textContent = cfg.format(cfg.input.value);
     }
-    if (defaultSchema && defaultSchema.archetypes[selectedArchetypeId]) {
-      const arch = defaultSchema.archetypes[selectedArchetypeId];
-      for (const [key, cfg] of Object.entries(ARCH_SLIDERS)) {
-        const spec = arch.params[key];
-        if (!spec) continue;
-        cfg.valueEl.textContent = cfg.format(cfg.input.value, spec.unit);
+    const L = Number(GLOBAL_SLIDERS.array_length_m.input.value);
+    const d = Number(GLOBAL_SLIDERS.picket_spacing_km.input.value);
+    const eta = Number(GLOBAL_SLIDERS.eta.input.value);
+    $("picket-summary-line").textContent = `L=${L.toFixed(0)}m · d=${d.toFixed(1)}km · η=${eta.toFixed(2)}`;
+    updateSpeedModeUI();
+  }
+
+  /* ---------------- Dropdown Accordions for Each Tracking Archetype ---------------- */
+  function buildArchetypeAccordions(schema) {
+    const listEl = $("archetype-accordion-list");
+    listEl.innerHTML = "";
+
+    for (const [archId, arch] of Object.entries(schema.archetypes)) {
+      archetypeValues[archId] = {};
+      for (const [pk, spec] of Object.entries(arch.params)) {
+        archetypeValues[archId][pk] = spec.value;
+      }
+
+      const item = document.createElement("div");
+      item.className = "accordion-item";
+      item.id = `acc-arch-${archId}`;
+
+      const headerBtn = document.createElement("button");
+      headerBtn.type = "button";
+      headerBtn.className = "accordion-header";
+      headerBtn.id = `acc-btn-${archId}`;
+      headerBtn.innerHTML =
+        `<div class="acc-title-wrap">` +
+        `<span class="acc-dot"></span>` +
+        `<div>` +
+        `<div class="acc-title">${arch.short_name}${arch.speculative ? '<span class="spec-badge">SPEC</span>' : ""}</div>` +
+        `<div class="acc-subtitle mono" id="acc-sub-${archId}">—</div>` +
+        `<div class="arch-reason-tag" id="acc-reason-${archId}" hidden></div>` +
+        `</div>` +
+        `</div>` +
+        `<span class="acc-chevron" aria-hidden="true">▸</span>`;
+
+      const body = document.createElement("div");
+      body.className = "accordion-body";
+      body.id = `acc-body-${archId}`;
+      body.hidden = true;
+
+      const desc = document.createElement("p");
+      desc.className = "group-desc";
+      desc.textContent = arch.summary;
+      body.appendChild(desc);
+
+      // Build ONLY this archetype's specific sliders directly inside its dropdown
+      for (const [pk, spec] of Object.entries(arch.params)) {
+        const row = document.createElement("div");
+        row.className = "slider-row";
+
+        const valId = `val-${archId}-${pk}`;
+        const inputId = `slider-${archId}-${pk}`;
+
+        row.innerHTML =
+          `<div class="slider-header">` +
+          `<label for="${inputId}">${spec.label} <span class="asm-mini">${spec.assumption_id}</span></label>` +
+          `<span class="slider-value mono" id="${valId}">${formatParamValue(spec.value, spec.unit)}</span>` +
+          `</div>` +
+          `<input type="range" id="${inputId}" min="${spec.min_val}" max="${spec.max_val}" step="${spec.step}" value="${spec.value}" />`;
+
+        const inputEl = row.querySelector("input");
+        const valEl = row.querySelector(`#${valId}`);
+        inputEl.addEventListener("input", () => {
+          const val = Number(inputEl.value);
+          archetypeValues[archId][pk] = val;
+          valEl.textContent = formatParamValue(val, spec.unit);
+          selectedArchetypeId = archId;
+          syncAccordionStates();
+          scheduleEvaluation();
+        });
+
+        body.appendChild(row);
+      }
+
+      if (arch.stage2_note) {
+        const note = document.createElement("div");
+        note.className = "stage2-note";
+        note.textContent = arch.stage2_note;
+        body.appendChild(note);
+      }
+
+      headerBtn.addEventListener("click", () => {
+        if (headerBtn.disabled) return;
+        selectedArchetypeId = archId;
+        renderer.setSelectedEntity("tracker");
+        syncAccordionStates();
+        evaluateCurrentInputs();
+      });
+
+      item.appendChild(headerBtn);
+      item.appendChild(body);
+      listEl.appendChild(item);
+    }
+
+    syncAccordionStates();
+  }
+
+  function syncAccordionStates(feasibilityMap = null) {
+    if (!defaultSchema) return;
+    for (const [archId, arch] of Object.entries(defaultSchema.archetypes)) {
+      const item = $(`acc-arch-${archId}`);
+      const btn = $(`acc-btn-${archId}`);
+      const body = $(`acc-body-${archId}`);
+      const sub = $(`acc-sub-${archId}`);
+      const reasonEl = $(`acc-reason-${archId}`);
+      if (!item || !btn || !body) continue;
+
+      const isSelected = archId === selectedArchetypeId;
+      const feas = feasibilityMap ? feasibilityMap[archId] : null;
+      const isFeasible = feas ? feas.feasible : true;
+
+      item.classList.toggle("active-tracker", isSelected);
+      item.classList.toggle("open", isSelected);
+      item.classList.toggle("infeasible", !isFeasible);
+      body.hidden = !isSelected;
+      btn.setAttribute("aria-expanded", String(isSelected));
+
+      // Disable infeasible non-selected dropdowns [ASM-010]
+      btn.disabled = !isFeasible && !isSelected;
+      btn.title = !isFeasible ? feas.reason : `${arch.name} — Click to select & adjust`;
+
+      if (feas) {
+        sub.textContent = `R_eff ${feas.r_track_eff_km.toFixed(1)} km · ${arch.sensor_type} · ${arch.assumption_id}`;
+        if (!isFeasible) {
+          reasonEl.textContent = feas.reason;
+          reasonEl.hidden = false;
+        } else {
+          reasonEl.hidden = true;
+        }
       }
     }
-    updateSpeedModeUI();
   }
 
   function readPayloadFromUI() {
@@ -317,22 +387,11 @@
       payload[key] = cfg.parse(cfg.input.value);
     }
 
-    // Active archetype slider overrides
-    payload.tracker_v_sprint_knots = ARCH_SLIDERS.v_sprint_knots.parse(
-      ARCH_SLIDERS.v_sprint_knots.input.value
-    );
-    payload.tracker_v_track_knots = ARCH_SLIDERS.v_track_knots.parse(
-      ARCH_SLIDERS.v_track_knots.input.value
-    );
-    payload.tracker_r_track_km = ARCH_SLIDERS.r_track_km.parse(
-      ARCH_SLIDERS.r_track_km.input.value
-    );
-    payload.tracker_n_station = ARCH_SLIDERS.n_station.parse(
-      ARCH_SLIDERS.n_station.input.value
-    );
-    payload.tracker_standby_offset_km = ARCH_SLIDERS.standby_offset_km.parse(
-      ARCH_SLIDERS.standby_offset_km.input.value
-    );
+    const activeVals = archetypeValues[selectedArchetypeId] || {};
+    if (activeVals.v_sprint_knots !== undefined) payload.tracker_v_sprint_knots = activeVals.v_sprint_knots;
+    if (activeVals.v_track_knots !== undefined) payload.tracker_v_track_knots = activeVals.v_track_knots;
+    if (activeVals.r_track_km !== undefined) payload.tracker_r_track_km = activeVals.r_track_km;
+    if (activeVals.standby_offset_km !== undefined) payload.tracker_standby_offset_km = activeVals.standby_offset_km;
     return payload;
   }
 
@@ -340,7 +399,6 @@
     defaultSchema = schema;
     subSpeedMode = "quiet";
     selectedArchetypeId = schema.default_archetype || "usv";
-    archetypeOverrides = {};
 
     if (schema.threat && schema.threat.name) {
       $("threat-name").textContent = schema.threat.name;
@@ -354,14 +412,14 @@
       cfg.input.value = String(spec.value);
     }
 
-    configureArchetypeSliders(selectedArchetypeId);
-    updateAllSliderLabels();
+    buildArchetypeAccordions(schema);
+    updateGlobalLabels();
   }
 
   function renderOutputs(result) {
     const tr = result.tracking;
 
-    // Header Threat Speed & Handoff Pills
+    // Header Pills
     $("header-speed-tag").textContent =
       result.sub_speed_mode === "sprint"
         ? `SPRINT · ${result.v_sub_knots.toFixed(1)} kt (${result.acoustic_multiplier.toFixed(2)}×)`
@@ -375,10 +433,20 @@
       ? `PASS (+${(tr.handoff_margin_s / 60).toFixed(1)}m)`
       : tr.handoff_status.replace("FAIL_", "FAIL · ").replace(/_/g, " ");
 
-    // Render dynamically greyed archetype cards [ASM-010]
-    renderArchetypeCards(tr.archetype_feasibility);
+    // Persistent compact status strip
+    const stripH = $("strip-handoff");
+    stripH.className = `status-strip-item ${tr.handoff_pass ? "pass" : "fail"}`;
+    $("strip-handoff-val").textContent = tr.handoff_pass ? "PASS" : "FAIL";
+    $("strip-texp-val").textContent = result.has_coverage_gap
+      ? "0m (GAP)"
+      : formatHeroTime(result.timeline.t_exp_s);
+    $("strip-behind-val").textContent =
+      tr.calculated_total_assets > 0 ? `${tr.calculated_total_assets} calc.` : "—";
 
-    // Hero KPI 1: Handoff Status
+    // Sync Feasibility & Dropdown Accordions [ASM-010]
+    syncAccordionStates(tr.archetype_feasibility);
+
+    // Outputs Tab KPIs & Telemetry (ZERO COST)
     const hCard = $("kpi-handoff-card");
     hCard.className = `hero-kpi kpi-handoff ${tr.handoff_pass ? "pass" : "fail"}`;
     $("out-handoff-status").textContent = tr.handoff_pass ? "PASS" : "FAIL";
@@ -390,7 +458,6 @@
       ? "No barrier cue (gap)"
       : `Late by ${Math.abs(tr.handoff_margin_s / 60).toFixed(1)}m (> t_exp)`;
 
-    // Hero KPI 2: Min Transit Exposure
     const expCard = $("kpi-exposure-card");
     expCard.classList.toggle("gap-alert", result.has_coverage_gap);
     $("out-t-exp").textContent = result.has_coverage_gap
@@ -398,38 +465,32 @@
       : formatHeroTime(result.timeline.t_exp_s);
     $("out-t-exp-sub").textContent = `${result.timeline.t_exp_min.toFixed(1)} min · Δx_min = ${result.delta_x_min_km.toFixed(1)} km`;
 
-    // Hero KPI 3: Barrier Cost (Stage 1a)
-    $("out-total-cost").textContent = formatUsdCompact(result.total_barrier_cost_usd);
-    $("out-node-cost").textContent = `${formatUsdCompact(result.cost_per_node_usd)}/node`;
-
-    // Hero KPI 4: Behind-Picket Tracking Layer (Stage 1b)
-    $("out-tracking-cost").textContent = formatUsdCompact(tr.tracking_cost_usd);
-    $("out-tracking-dist").textContent = tr.tracking_cost_breakdown;
-
-    // Telemetry Cells
-    $("out-r-nom").textContent = `${result.r_nom_km.toFixed(2)} km`;
-    $("out-r-eff").textContent = `${result.r_eff_km.toFixed(2)} km`;
-    $("out-spacing").textContent = `${result.d_km.toFixed(1)} km (${result.d_over_r_eff.toFixed(2)}×)`;
+    $("out-sizing-summary").textContent = tr.calculated_sizing_summary;
+    $("out-opt-spacing").textContent =
+      tr.optimal_lateral_spacing_km > 0 ? `${tr.optimal_lateral_spacing_km.toFixed(1)} km` : "Infeasible";
     $("out-aou-handoff").textContent = result.has_coverage_gap
       ? "Unbounded"
       : `${tr.r_aou_at_handoff_km.toFixed(1)} km`;
     $("out-r-track").textContent = `${tr.r_track_eff_km.toFixed(1)} km (${tr.sensor_type})`;
+    $("out-t-handoff").textContent = result.has_coverage_gap ? "—" : formatHeroTime(tr.t_handoff_s);
 
-    if (tr.mode === "uuv_relay_field") {
-      $("out-field-density").textContent = `${tr.lateral_columns}×${tr.relay_tiers} (${tr.field_density_per_1000km2.toFixed(1)}/1k km²)`;
-    } else if (tr.expendable_rounds_or_buoys > 0) {
-      $("out-field-density").textContent = `${tr.lateral_columns} stn · ${tr.expendable_rounds_or_buoys} exp.`;
+    const s2Note = $("out-stage2-note");
+    if (tr.stage2_note) {
+      s2Note.textContent = tr.stage2_note;
+      s2Note.hidden = false;
     } else {
-      $("out-field-density").textContent = `${tr.lateral_columns} stn · ${tr.relay_tiers} tier(s)`;
+      s2Note.hidden = true;
     }
 
-    const totalArrayKm = result.total_array_length_m / 1000;
-    $("out-total-array").textContent = `${Math.round(result.total_array_length_m).toLocaleString("en-US")} m (${totalArrayKm.toFixed(2)} km)`;
-    $("out-effective-n").textContent = result.min_spacing_clamped
-      ? `${result.effective_n} (clamped)`
-      : `${result.effective_n} / ${result.max_allowed_n} max`;
+    $("out-r-nom").textContent = `${result.r_nom_km.toFixed(2)} km`;
+    $("out-r-eff").textContent = `${result.r_eff_km.toFixed(2)} km`;
+    $("out-spacing").textContent = `${result.d_km.toFixed(1)} km (${result.d_over_r_eff.toFixed(2)}×)`;
+    $("out-delta-x").textContent = `${result.delta_x_min_km.toFixed(2)} km`;
+    $("out-corridor-nodes").textContent = `${result.equivalent_corridor_nodes} nodes (across ${result.inputs.corridor_width_km} km)`;
+    const totalArrayKm = result.total_corridor_array_length_m / 1000;
+    $("out-total-array").textContent = `${Math.round(result.total_corridor_array_length_m).toLocaleString("en-US")} m (${totalArrayKm.toFixed(2)} km)`;
 
-    // Combined Stage 1a + Stage 1b warnings
+    // Warnings Stack
     const allWarnings = [...(result.warnings || []), ...(tr.warnings || [])];
     const warnContainer = $("warnings-stack");
     warnContainer.innerHTML = "";
@@ -460,7 +521,7 @@
   async function evaluateCurrentInputs() {
     const seq = ++evalRequestSeq;
     const badge = $("engine-sync-badge");
-    badge.textContent = "Computing…";
+    badge.textContent = "Sync…";
 
     try {
       const resp = await fetch("/api/evaluate", {
@@ -471,35 +532,24 @@
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       if (seq !== evalRequestSeq) return;
-      badge.textContent = "Python Engine";
+      badge.textContent = "Python";
       renderOutputs(data);
     } catch (err) {
       if (seq !== evalRequestSeq) return;
-      badge.textContent = "Sync Error";
+      badge.textContent = "Error";
       console.error("Evaluation failed:", err);
     }
   }
 
   function scheduleEvaluation() {
-    updateAllSliderLabels();
+    updateGlobalLabels();
     if (debounceTimer) window.clearTimeout(debounceTimer);
     debounceTimer = window.setTimeout(evaluateCurrentInputs, 35);
   }
 
-  // Bind global slider events
+  // Bind global sliders
   for (const cfg of Object.values(GLOBAL_SLIDERS)) {
     cfg.input.addEventListener("input", scheduleEvaluation);
-  }
-
-  // Bind per-archetype slider events (persist per archetype)
-  for (const [paramKey, cfg] of Object.entries(ARCH_SLIDERS)) {
-    cfg.input.addEventListener("input", () => {
-      if (!archetypeOverrides[selectedArchetypeId]) {
-        archetypeOverrides[selectedArchetypeId] = {};
-      }
-      archetypeOverrides[selectedArchetypeId][paramKey] = cfg.parse(cfg.input.value);
-      scheduleEvaluation();
-    });
   }
 
   // Bind Sub Speed Toggle
@@ -516,7 +566,7 @@
     evaluateCurrentInputs();
   });
 
-  // Bind Canvas Toolbar
+  // Floating Canvas Controls
   $("btn-zoom-in").addEventListener("click", () => renderer.zoomBy(1.22));
   $("btn-zoom-out").addEventListener("click", () => renderer.zoomBy(1 / 1.22));
   $("btn-fit-view").addEventListener("click", () => renderer.fitCorridor());
@@ -532,7 +582,6 @@
     evaluateCurrentInputs();
   });
 
-  // Bootstrap from Python backend
   async function init() {
     try {
       const resp = await fetch("/api/config");
@@ -542,7 +591,7 @@
       renderOutputs(payload.initial_result);
     } catch (err) {
       console.error("Bootstrap error:", err);
-      $("engine-sync-badge").textContent = "Backend Offline";
+      $("engine-sync-badge").textContent = "Offline";
     }
   }
 

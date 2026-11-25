@@ -1,9 +1,11 @@
 /**
- * Stage 1a 2D Planar Water Bounding Box Renderer.
+ * Stage 1b Canonical 2-Sensor Water Bounding Box & Interactive Canvas Renderer.
  *
- * Implements a zoomable/pannable HTML5 Canvas with an explicit extensible layer
- * pipeline so Stage 1b downstream tracking overlays can be plugged in behind
- * the passive picket without modifying Stage 1a core layers.
+ * Features:
+ * - Auto-fills available viewport and auto-fits tightly on load, resize, and geometry updates.
+ * - Interactive hit-testing on every rendered element (picket sensors, submarine, trackers, AOU)
+ *   so clicking any asset opens and highlights its matching controls in the side panel.
+ * - Width-aware offset nameplates guaranteed never to cover moving vehicle icons.
  */
 
 (function (global) {
@@ -16,43 +18,41 @@
       this.viewportEl = viewportEl;
       this.tooltipEl = tooltipEl;
       this.onZoomChange = callbacks.onZoomChange || (() => {});
+      this.onElementClick = callbacks.onElementClick || (() => {});
 
       this.result = null;
       this.subState = null;
       this.animPhase = 0;
+      this.selectedEntity = null; // e.g. "picket", "threat", "tracker"
 
       // View transform: screen = world * scale + offset
-      this.scale = 5; // px per km
-      this.baseFitScale = 5;
-      this.offsetX = 40;
+      this.scale = 6; // px per km
+      this.baseFitScale = 6;
+      this.offsetX = 400;
       this.offsetY = 40;
       this.hasAutoFitted = false;
-      this.lastCorridorKey = null;
+      this.lastBoundsKey = null;
 
       // Display toggles
       this.showRNom = true;
-      this.showStage1bZone = false;
 
-      // Pointer / pan interaction state
+      // Pointer / pan / click hit-testing state
       this.isDragging = false;
+      this.dragMoved = false;
       this.dragStartX = 0;
       this.dragStartY = 0;
       this.dragOriginOffsetX = 0;
       this.dragOriginOffsetY = 0;
-      this.hoveredNode = null;
+      this.hoveredTarget = null;
+      this.hitTargets = []; // Rebuilt every render pass: { type, id, label, sublabel, x, y, r, priority }
 
-      // Extensible ordered layer pipeline (Stage 1b behind-picket overlay sits cleanly above barrier fills and under submarine)
       this.customLayerHooks = new Map();
       this.layers = [
         { id: "water_grid", visible: true, render: (ctx) => this._renderWaterGrid(ctx) },
         { id: "barrier_coverage", visible: true, render: (ctx) => this._renderBarrierCoverage(ctx) },
         { id: "worst_case_chord", visible: true, render: (ctx) => this._renderWorstCaseChord(ctx) },
         { id: "sensor_nodes", visible: true, render: (ctx) => this._renderSensorNodes(ctx) },
-        {
-          id: "stage1b_tracking_overlay",
-          visible: true,
-          render: (ctx) => this._renderStage1bPlaceholderLayer(ctx),
-        },
+        { id: "stage1b_tracking_overlay", visible: true, render: () => {} },
         { id: "submarine_track", visible: true, render: (ctx) => this._renderSubmarineTrack(ctx) },
       ];
 
@@ -60,11 +60,17 @@
       this._resizeCanvas();
     }
 
-    /**
-     * Extensibility hook for Stage 1b+ overlay layers (no Stage 1b logic in Stage 1a).
-     */
     registerLayerHook(layerId, hookFn) {
       this.customLayerHooks.set(layerId, hookFn);
+      this.render();
+    }
+
+    registerHitTarget(target) {
+      this.hitTargets.push(target);
+    }
+
+    setSelectedEntity(entityType) {
+      this.selectedEntity = entityType;
       this.render();
     }
 
@@ -73,34 +79,18 @@
       this.render();
     }
 
-    setShowStage1bZone(show) {
-      this.showStage1bZone = Boolean(show);
-      this.render();
-    }
-
     setData(result, subState) {
       this.result = result;
       this.subState = subState;
-      const dBottom = this._effectiveBoxDepthKm(result);
-      const corridorKey = result
-        ? `${result.inputs.corridor_width_km}x${dBottom.toFixed(1)}`
-        : null;
-      if (!this.hasAutoFitted || corridorKey !== this.lastCorridorKey) {
-        this.lastCorridorKey = corridorKey;
+      const b = this._computeWorldBounds(result);
+      const boundsKey = `${b.minX.toFixed(0)}:${b.maxX.toFixed(0)}:${b.minY.toFixed(0)}:${b.maxY.toFixed(0)}`;
+      if (!this.hasAutoFitted || boundsKey !== this.lastBoundsKey) {
+        this.lastBoundsKey = boundsKey;
         this.fitCorridor();
         this.hasAutoFitted = true;
       } else {
         this.render();
       }
-    }
-
-    _effectiveBoxDepthKm(result) {
-      if (!result) return 80;
-      const D = result.inputs.transit_depth_km;
-      if (result.tracking && typeof result.tracking.y_prosecute_end_km === "number") {
-        return Math.max(D, result.tracking.y_prosecute_end_km + 5);
-      }
-      return D;
     }
 
     updateSubmarineState(subState, animPhase = 0) {
@@ -109,28 +99,65 @@
       this.render();
     }
 
+    _computeWorldBounds(result) {
+      if (!result) return { minX: -40, maxX: 40, minY: 0, maxY: 95 };
+      const d = result.d_km;
+      const rEff = result.r_eff_km;
+      const D = result.inputs.transit_depth_km;
+      const tl = result.timeline;
+
+      let halfX = Math.max(d / 2 + rEff * 1.15, 28);
+      let minY = Math.min(0, tl.y_start_km);
+      let maxY = Math.max(D, tl.y_end_km);
+
+      const tr = result.tracking;
+      if (tr) {
+        for (const v of tr.vehicles || []) {
+          for (const wp of v.waypoints || []) {
+            halfX = Math.max(halfX, Math.abs(wp.x_km) + Math.max(8, v.r_bubble_km * 0.6));
+            maxY = Math.max(maxY, wp.y_km + 6);
+            minY = Math.min(minY, wp.y_km - 6);
+          }
+        }
+        for (const fn of tr.field_nodes || []) {
+          halfX = Math.max(halfX, Math.abs(fn.x_km) + 6);
+          maxY = Math.max(maxY, fn.y_km + 6);
+        }
+      }
+
+      // Keep bounds tight and well-proportioned so map expands to fill screen
+      halfX = Math.min(halfX, 110);
+      return {
+        minX: -halfX,
+        maxX: halfX,
+        minY,
+        maxY,
+      };
+    }
+
     fitCorridor() {
       if (!this.result) return;
       const rect = this.viewportEl.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
-      const W = this.result.inputs.corridor_width_km;
-      const D = this._effectiveBoxDepthKm(this.result);
-      const rEff = this.result.r_eff_km;
+      const b = this._computeWorldBounds(this.result);
+      const worldW = Math.max(20, b.maxX - b.minX);
+      const worldH = Math.max(20, b.maxY - b.minY);
 
-      // Include comfortable margins for R_eff circles and axis labels
-      const padX = Math.max(12, rEff * 0.45);
-      const padY = Math.max(12, rEff * 0.55);
-      const worldW = W + padX * 2;
-      const worldH = D + padY * 2;
-
-      const usableW = Math.max(120, rect.width - 70);
-      const usableH = Math.max(120, rect.height - 76);
+      const padLeft = 44;
+      const padRight = 26;
+      const padTop = 34;
+      const padBottom = 38;
+      const usableW = Math.max(120, rect.width - padLeft - padRight);
+      const usableH = Math.max(120, rect.height - padTop - padBottom);
 
       this.scale = Math.min(usableW / worldW, usableH / worldH);
       this.baseFitScale = this.scale;
-      this.offsetX = (rect.width - W * this.scale) / 2;
-      this.offsetY = (rect.height - D * this.scale) / 2 - 4;
+
+      const midX = (b.minX + b.maxX) / 2;
+      const midY = (b.minY + b.maxY) / 2;
+      this.offsetX = padLeft + usableW / 2 - midX * this.scale;
+      this.offsetY = padTop + usableH / 2 - midY * this.scale;
 
       this._emitZoom();
       this.render();
@@ -144,8 +171,8 @@
       const worldX = (cx - this.offsetX) / this.scale;
       const worldY = (cy - this.offsetY) / this.scale;
 
-      const minScale = Math.max(0.25, this.baseFitScale * 0.25);
-      const maxScale = Math.max(60, this.baseFitScale * 18);
+      const minScale = Math.max(0.4, this.baseFitScale * 0.35);
+      const maxScale = Math.max(60, this.baseFitScale * 14);
       const nextScale = Math.max(minScale, Math.min(maxScale, this.scale * factor));
 
       this.scale = nextScale;
@@ -175,14 +202,29 @@
       this.onZoomChange(pct);
     }
 
+    _findHitTarget(sx, sy) {
+      let best = null;
+      let bestScore = Infinity;
+      for (const t of this.hitTargets) {
+        const dist = Math.hypot(sx - t.x, sy - t.y);
+        if (dist <= t.r) {
+          // Prefer higher priority targets (e.g. moving vehicle over background)
+          const score = dist - (t.priority || 0) * 100;
+          if (score < bestScore) {
+            bestScore = score;
+            best = t;
+          }
+        }
+      }
+      return best;
+    }
+
     _bindEvents() {
       const ro = new ResizeObserver(() => {
         this._resizeCanvas();
-        if (this.result && !this.hasAutoFitted) {
+        if (this.result) {
           this.fitCorridor();
           this.hasAutoFitted = true;
-        } else {
-          this.render();
         }
       });
       ro.observe(this.viewportEl);
@@ -201,11 +243,11 @@
       this.viewportEl.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
         this.isDragging = true;
+        this.dragMoved = false;
         this.dragStartX = e.clientX;
         this.dragStartY = e.clientY;
         this.dragOriginOffsetX = this.offsetX;
         this.dragOriginOffsetY = this.offsetY;
-        this.viewportEl.classList.add("dragging");
         this.viewportEl.setPointerCapture(e.pointerId);
       });
 
@@ -215,26 +257,65 @@
         const sy = e.clientY - rect.top;
 
         if (this.isDragging) {
-          this.offsetX = this.dragOriginOffsetX + (e.clientX - this.dragStartX);
-          this.offsetY = this.dragOriginOffsetY + (e.clientY - this.dragStartY);
-          this._hideTooltip();
-          this.render();
+          const dx = e.clientX - this.dragStartX;
+          const dy = e.clientY - this.dragStartY;
+          if (Math.hypot(dx, dy) > 4) {
+            this.dragMoved = true;
+            this.viewportEl.classList.add("dragging");
+            this.offsetX = this.dragOriginOffsetX + dx;
+            this.offsetY = this.dragOriginOffsetY + dy;
+            this._hideTooltip();
+            this.render();
+          }
           return;
         }
 
-        this._updateHoverTooltip(sx, sy);
+        const hit = this._findHitTarget(sx, sy);
+        if (hit) {
+          this.hoveredTarget = hit;
+          this.viewportEl.style.cursor = "pointer";
+          this.tooltipEl.innerHTML =
+            `<strong>${hit.label}</strong>` +
+            (hit.sublabel ? `<br><span class="mono">${hit.sublabel}</span>` : "") +
+            `<br><span class="tooltip-action">Click to configure</span>`;
+          this.tooltipEl.style.left = `${Math.min(this.cssWidth - 220, sx + 14)}px`;
+          this.tooltipEl.style.top = `${Math.max(8, sy - 14)}px`;
+          this.tooltipEl.hidden = false;
+        } else {
+          this.hoveredTarget = null;
+          this.viewportEl.style.cursor = "grab";
+          this._hideTooltip();
+        }
       });
 
-      const stopDrag = () => {
+      const handlePointerUp = (e) => {
         if (!this.isDragging) return;
+        const wasDrag = this.dragMoved;
         this.isDragging = false;
+        this.dragMoved = false;
         this.viewportEl.classList.remove("dragging");
+
+        if (!wasDrag && e.type === "pointerup") {
+          const rect = this.viewportEl.getBoundingClientRect();
+          const sx = e.clientX - rect.left;
+          const sy = e.clientY - rect.top;
+          const hit = this._findHitTarget(sx, sy);
+          if (hit) {
+            this.selectedEntity = hit.type;
+            this.onElementClick(hit);
+          } else {
+            this.selectedEntity = "setup";
+            this.onElementClick({ type: "setup", id: "corridor", label: "Corridor Setup" });
+          }
+          this.render();
+        }
       };
 
-      this.viewportEl.addEventListener("pointerup", stopDrag);
-      this.viewportEl.addEventListener("pointercancel", stopDrag);
+      this.viewportEl.addEventListener("pointerup", handlePointerUp);
+      this.viewportEl.addEventListener("pointercancel", handlePointerUp);
       this.viewportEl.addEventListener("pointerleave", () => {
-        stopDrag();
+        this.isDragging = false;
+        this.viewportEl.classList.remove("dragging");
         this._hideTooltip();
       });
 
@@ -253,54 +334,18 @@
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
-    _updateHoverTooltip(sx, sy) {
-      if (!this.result) return;
-      let hit = null;
-      let bestDist = 14; // px hit radius
-      for (const node of this.result.nodes) {
-        const p = this.worldToScreen(node.x_km, node.y_km);
-        const dist = Math.hypot(sx - p.x, sy - p.y);
-        if (dist < bestDist) {
-          bestDist = dist;
-          hit = node;
-        }
-      }
-
-      if (hit) {
-        this.hoveredNode = hit.index;
-        const costM = (this.result.cost_per_node_usd / 1e6).toFixed(2);
-        this.tooltipEl.innerHTML =
-          `<strong>Passive Node ${hit.label}</strong><br>` +
-          `Pos: <span class="mono">(${hit.x_km.toFixed(1)}, ${hit.y_km.toFixed(1)}) km</span><br>` +
-          `Aperture L: <span class="mono">${this.result.inputs.array_length_m.toFixed(0)} m</span> · ` +
-          `R<sub>eff</sub>: <span class="mono">${this.result.r_eff_km.toFixed(2)} km</span><br>` +
-          `Unit Cost: <span class="mono">$${costM}M</span>`;
-        this.tooltipEl.style.left = `${Math.min(this.cssWidth - 210, sx + 14)}px`;
-        this.tooltipEl.style.top = `${Math.max(8, sy - 12)}px`;
-        this.tooltipEl.hidden = false;
-        this.render();
-      } else if (this.hoveredNode !== null) {
-        this.hoveredNode = null;
-        this._hideTooltip();
-        this.render();
-      }
-    }
-
     _hideTooltip() {
-      if (!this.tooltipEl.hidden) {
-        this.tooltipEl.hidden = true;
-      }
+      if (!this.tooltipEl.hidden) this.tooltipEl.hidden = true;
     }
 
     render() {
       const ctx = this.ctx;
       ctx.clearRect(0, 0, this.cssWidth, this.cssHeight);
-
-      // Deep ocean backdrop outside bounding box
       ctx.fillStyle = "#060d17";
       ctx.fillRect(0, 0, this.cssWidth, this.cssHeight);
 
       if (!this.result) return;
+      this.hitTargets = [];
 
       for (const layer of this.layers) {
         if (!layer.visible) continue;
@@ -316,27 +361,25 @@
       this._renderScaleBar(ctx);
     }
 
-    /* ---------------- Layer 1: Planar 2D Water Bounding Box & Grid ---------------- */
+    /* ---------------- Layer 1: Full-Viewport Edge-to-Edge Water Grid ---------------- */
     _renderWaterGrid(ctx) {
-      const W = this.result.inputs.corridor_width_km;
-      const D = this._effectiveBoxDepthKm(this.result);
-      const tl = this.worldToScreen(0, 0);
-      const br = this.worldToScreen(W, D);
-      const boxW = br.x - tl.x;
-      const boxH = br.y - tl.y;
+      const D = this.result.inputs.transit_depth_km;
+      const wMin = this.screenToWorld(0, 0);
+      const wMax = this.screenToWorld(this.cssWidth, this.cssHeight);
+      const yTopPx = this.worldToScreen(0, 0).y;
+      const yBotPx = this.worldToScreen(0, D).y;
 
-      // Water interior fill gradient
-      const waterGrad = ctx.createLinearGradient(tl.x, tl.y, tl.x, br.y);
+      // Full-bleed ocean gradient filling 100% of the canvas viewport
+      const waterGrad = ctx.createLinearGradient(0, 0, 0, this.cssHeight);
       waterGrad.addColorStop(0, "#0b1c31");
-      waterGrad.addColorStop(0.5, "#081526");
+      waterGrad.addColorStop(0.38, "#081628");
       waterGrad.addColorStop(1, "#09182b");
       ctx.fillStyle = waterGrad;
-      ctx.fillRect(tl.x, tl.y, boxW, boxH);
+      ctx.fillRect(0, 0, this.cssWidth, this.cssHeight);
 
-      // Choose clean grid spacing in km
-      const targetPx = 68;
+      const targetPx = 74;
       const rawStepKm = targetPx / this.scale;
-      const niceSteps = [1, 2, 5, 10, 20, 25, 50, 100, 200];
+      const niceSteps = [2, 5, 10, 20, 25, 50, 100];
       let stepKm = niceSteps[niceSteps.length - 1];
       for (const s of niceSteps) {
         if (s >= rawStepKm) {
@@ -345,109 +388,76 @@
         }
       }
 
-      // Clip grid inside corridor water box
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(tl.x, tl.y, boxW, boxH);
-      ctx.clip();
-
-      ctx.strokeStyle = "rgba(94, 168, 214, 0.11)";
+      // Full-viewport tactical km gridlines
+      ctx.strokeStyle = "rgba(94, 168, 214, 0.105)";
       ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let x = stepKm; x < W; x += stepKm) {
+      const startX = Math.floor(wMin.x / stepKm) * stepKm;
+      for (let x = startX; x <= wMax.x + stepKm; x += stepKm) {
         const sx = this.worldToScreen(x, 0).x;
-        ctx.moveTo(sx, tl.y);
-        ctx.lineTo(sx, br.y);
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, this.cssHeight);
       }
-      for (let y = stepKm; y < D; y += stepKm) {
+      const startY = Math.floor(wMin.y / stepKm) * stepKm;
+      for (let y = startY; y <= wMax.y + stepKm; y += stepKm) {
         const sy = this.worldToScreen(0, y).y;
-        ctx.moveTo(tl.x, sy);
-        ctx.lineTo(br.x, sy);
+        ctx.moveTo(0, sy);
+        ctx.lineTo(this.cssWidth, sy);
       }
       ctx.stroke();
 
-      // Subtle zone watermark labels
-      ctx.font = "600 10px Inter, sans-serif";
-      ctx.fillStyle = "rgba(147, 172, 199, 0.36)";
+      // Subtle horizon boundaries for y = 0 (start) and y = D (simulation horizon)
+      ctx.save();
+      ctx.strokeStyle =
+        this.selectedEntity === "setup"
+          ? "rgba(56, 189, 248, 0.65)"
+          : "rgba(56, 189, 248, 0.28)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, yTopPx);
+      ctx.lineTo(this.cssWidth, yTopPx);
+      ctx.moveTo(0, yBotPx);
+      ctx.lineTo(this.cssWidth, yBotPx);
+      ctx.stroke();
+
+      // Zone labels anchored cleanly inside viewport edges
+      ctx.font = "600 9.5px Inter, sans-serif";
+      ctx.fillStyle = "rgba(147, 172, 199, 0.42)";
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.fillText("UPSTREAM APPROACH · THREAT INGRESS (NORTH)", tl.x + 10, tl.y + 8);
+      ctx.fillText("UPSTREAM APPROACH · CANONICAL 2-SENSOR PICKET CELL", 14, Math.max(46, yTopPx + 7));
 
       ctx.textBaseline = "bottom";
-      ctx.fillText(
-        "DOWNSTREAM PROSECUTION ZONE · STAGE 1b BEHIND-PICKET TRACKING",
-        tl.x + 10,
-        br.y - 8
-      );
+      ctx.fillText("BEHIND-PICKET TRACKING & HANDOFF ZONE", 14, Math.min(this.cssHeight - 44, yBotPx - 6));
       ctx.restore();
 
-      // Corridor boundary walls
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.42)";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(tl.x, tl.y, boxW, boxH);
-
-      // Axis ticks (km)
-      ctx.font = "500 10px JetBrains Mono, monospace";
-      ctx.fillStyle = "rgba(147, 172, 199, 0.72)";
+      // Top & left viewport edge coordinate rulers (km)
+      ctx.font = "500 9.5px JetBrains Mono, monospace";
+      ctx.fillStyle = "rgba(147, 172, 199, 0.62)";
       ctx.textAlign = "center";
-      ctx.textBaseline = "bottom";
-      for (let x = 0; x <= W + 1e-6; x += stepKm) {
+      ctx.textBaseline = "top";
+      for (let x = startX; x <= wMax.x; x += stepKm) {
         const sx = this.worldToScreen(x, 0).x;
-        ctx.fillText(`${Math.round(x)}`, sx, tl.y - 5);
+        if (sx < 115 || sx > this.cssWidth - 260) continue; // Keep clear of scale bar & floating toolbar
+        const lbl = x === 0 ? "0 km" : `${x > 0 ? "+" : ""}${Math.round(x)}`;
+        ctx.fillText(lbl, sx, 6);
       }
-      ctx.fillText(`W = ${W} km`, (tl.x + br.x) / 2, tl.y - 18);
 
-      ctx.textAlign = "right";
+      ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      for (let y = 0; y <= D + 1e-6; y += stepKm) {
+      for (let y = Math.max(0, startY); y <= Math.min(D, wMax.y); y += stepKm) {
         const sy = this.worldToScreen(0, y).y;
-        ctx.fillText(`${Math.round(y)}`, tl.x - 7, sy);
+        if (sy < 44 || sy > this.cssHeight - 42) continue;
+        ctx.fillText(`${Math.round(y)}`, 8, sy);
       }
-
-      // Corridor depth label on left
-      ctx.save();
-      ctx.translate(tl.x - 32, (tl.y + br.y) / 2);
-      ctx.rotate(-Math.PI / 2);
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = "rgba(147, 172, 199, 0.72)";
-      ctx.fillText(`D = ${D} km`, 0, 0);
-      ctx.restore();
     }
 
-    /* ---------------- Layer 2: Stage 1b Downstream Placeholder Overlay ---------------- */
-    _renderStage1bPlaceholderLayer(ctx) {
-      if (!this.showStage1bZone) return;
-      const W = this.result.inputs.corridor_width_km;
-      const D = this.result.inputs.transit_depth_km;
-      const yPicket = this.result.timeline.y_picket_km;
-
-      const tl = this.worldToScreen(0, yPicket);
-      const br = this.worldToScreen(W, D);
-
-      ctx.fillStyle = "rgba(99, 102, 241, 0.06)";
-      ctx.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
-
-      ctx.setLineDash([6, 5]);
-      ctx.strokeStyle = "rgba(129, 140, 248, 0.45)";
-      ctx.lineWidth = 1.25;
-      ctx.strokeRect(tl.x + 1, tl.y + 1, br.x - tl.x - 2, br.y - tl.y - 2);
-      ctx.setLineDash([]);
-
-      ctx.font = "600 10.5px JetBrains Mono, monospace";
-      ctx.fillStyle = "rgba(165, 180, 252, 0.72)";
-      ctx.textAlign = "right";
-      ctx.textBaseline = "bottom";
-      ctx.fillText("[STAGE 1b LAYER · TRACKING ASSETS STANDBY]", br.x - 10, br.y - 8);
-    }
-
-    /* ---------------- Layer 3: R_eff Circles, R_nom Reference & Overlap Lenses ---------------- */
+    /* ---------------- Layer 2: Canonical 2-Sensor R_eff, R_nom & Overlap Lens ---------------- */
     _renderBarrierCoverage(ctx) {
       const nodes = this.result.nodes;
       const rEffPx = this.result.r_eff_km * this.scale;
       const rNomPx = this.result.r_nom_km * this.scale;
 
-      // 3a. Optional outer un-derated R_nom dashed reference rings [ASM-003]
       if (this.showRNom && Math.abs(rNomPx - rEffPx) > 1.0) {
         ctx.save();
         ctx.setLineDash([4, 5]);
@@ -462,7 +472,6 @@
         ctx.restore();
       }
 
-      // 3b. Effective R_eff translucent fills [ASM-005]
       for (const node of nodes) {
         const p = this.worldToScreen(node.x_km, node.y_km);
         ctx.beginPath();
@@ -471,14 +480,10 @@
         ctx.fill();
       }
 
-      // 3c. Exact shaded overlap lenses between adjacent nodes
+      // Exact shaded overlap lens between P-01 and P-02
       for (const lens of this.result.overlap_lenses) {
-        const leftNode = nodes[lens.left_index];
-        const rightNode = nodes[lens.right_index];
-        if (!leftNode || !rightNode) continue;
-
-        const pLeft = this.worldToScreen(leftNode.x_km, leftNode.y_km);
-        const pRight = this.worldToScreen(rightNode.x_km, rightNode.y_km);
+        const pLeft = this.worldToScreen(nodes[lens.left_index].x_km, nodes[lens.left_index].y_km);
+        const pRight = this.worldToScreen(nodes[lens.right_index].x_km, nodes[lens.right_index].y_km);
 
         ctx.save();
         ctx.beginPath();
@@ -487,7 +492,7 @@
 
         ctx.beginPath();
         ctx.arc(pRight.x, pRight.y, rEffPx, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(16, 185, 129, 0.24)";
+        ctx.fillStyle = "rgba(16, 185, 129, 0.23)";
         ctx.fill();
         ctx.strokeStyle = "rgba(52, 211, 153, 0.48)";
         ctx.lineWidth = 1.1;
@@ -495,69 +500,51 @@
         ctx.restore();
       }
 
-      // 3d. Crisp R_eff circle outlines
       for (const node of nodes) {
         const p = this.worldToScreen(node.x_km, node.y_km);
+        const isSel = this.selectedEntity === "picket";
         ctx.beginPath();
         ctx.arc(p.x, p.y, rEffPx, 0, Math.PI * 2);
-        ctx.strokeStyle =
-          this.hoveredNode === node.index
-            ? "rgba(125, 211, 252, 0.95)"
-            : "rgba(56, 189, 248, 0.58)";
-        ctx.lineWidth = this.hoveredNode === node.index ? 2 : 1.3;
+        ctx.strokeStyle = isSel ? "rgba(125, 211, 252, 0.92)" : "rgba(56, 189, 248, 0.56)";
+        ctx.lineWidth = isSel ? 2.0 : 1.3;
         ctx.stroke();
       }
 
-      // 3e. Coverage gap indicator when d >= 2 * R_eff [ASM-006]
       if (this.result.has_coverage_gap && nodes.length >= 2) {
-        const tl = this.result.timeline;
-        const leftNode = nodes[tl.saddle_left_index];
-        const rightNode = nodes[tl.saddle_right_index];
-        if (leftNode && rightNode) {
-          const gapLeftKm = leftNode.x_km + this.result.r_eff_km;
-          const gapRightKm = rightNode.x_km - this.result.r_eff_km;
-          const p1 = this.worldToScreen(gapLeftKm, tl.y_picket_km);
-          const p2 = this.worldToScreen(gapRightKm, tl.y_picket_km);
-
-          ctx.save();
-          ctx.strokeStyle = "#f43f5e";
-          ctx.lineWidth = 2.5;
-          ctx.setLineDash([5, 4]);
-          ctx.beginPath();
-          ctx.moveTo(p1.x, p1.y);
-          ctx.lineTo(p2.x, p2.y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          // Gap badge
-          const gapKm = Math.max(0, gapRightKm - gapLeftKm);
-          const midX = (p1.x + p2.x) / 2;
-          this._drawPillLabel(
-            ctx,
-            midX,
-            p1.y - 16,
-            `UNMONITORED GAP: ${gapKm.toFixed(1)} km`,
-            "rgba(159, 18, 57, 0.92)",
-            "#ffe4e6",
-            "#fb7185"
-          );
-          ctx.restore();
-        }
+        const p1 = this.worldToScreen(nodes[0].x_km + this.result.r_eff_km, nodes[0].y_km);
+        const p2 = this.worldToScreen(nodes[1].x_km - this.result.r_eff_km, nodes[1].y_km);
+        ctx.save();
+        ctx.strokeStyle = "#f43f5e";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const gapKm = Math.max(0, this.result.d_km - 2 * this.result.r_eff_km);
+        this.drawPillCentered(
+          ctx,
+          (p1.x + p2.x) / 2,
+          p1.y - 16,
+          `COVERAGE GAP: ${gapKm.toFixed(1)} km`,
+          "rgba(159, 18, 57, 0.92)",
+          "#ffe4e6",
+          "#fb7185"
+        );
+        ctx.restore();
       }
     }
 
-    /* ---------------- Layer 4: Worst-Case Crossing Track & Δx_min Chord ---------------- */
+    /* ---------------- Layer 3: Worst-Case Saddle Crossing Chord Δx_min ---------------- */
     _renderWorstCaseChord(ctx) {
       const tl = this.result.timeline;
-      const xTrack = tl.x_track_km;
-
-      // Full vertical transit guide line
-      const pTop = this.worldToScreen(xTrack, tl.y_start_km);
-      const pBot = this.worldToScreen(xTrack, tl.y_end_km);
+      const pTop = this.worldToScreen(tl.x_track_km, tl.y_start_km);
+      const pBot = this.worldToScreen(tl.x_track_km, tl.y_end_km);
 
       ctx.save();
       ctx.setLineDash([4, 6]);
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.30)";
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(pTop.x, pTop.y);
@@ -565,52 +552,38 @@
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Spacing dimension bracket d between the saddle-bounding nodes
-      if (tl.saddle_right_index !== null) {
-        const leftNode = this.result.nodes[tl.saddle_left_index];
-        const rightNode = this.result.nodes[tl.saddle_right_index];
-        if (leftNode && rightNode) {
-          const pL = this.worldToScreen(leftNode.x_km, leftNode.y_km);
-          const pR = this.worldToScreen(rightNode.x_km, rightNode.y_km);
-          const dimY = pL.y + Math.min(this.result.r_eff_km * this.scale + 24, 96);
+      // Spacing dimension bracket d between P-01 and P-02
+      const pL = this.worldToScreen(this.result.nodes[0].x_km, this.result.nodes[0].y_km);
+      const pR = this.worldToScreen(this.result.nodes[1].x_km, this.result.nodes[1].y_km);
+      const dimY = pL.y - Math.min(this.result.r_eff_km * this.scale + 18, 86);
+      ctx.strokeStyle = "rgba(147, 172, 199, 0.35)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pL.x, pL.y - 10);
+      ctx.lineTo(pL.x, dimY - 3);
+      ctx.moveTo(pR.x, pR.y - 10);
+      ctx.lineTo(pR.x, dimY - 3);
+      ctx.moveTo(pL.x, dimY);
+      ctx.lineTo(pR.x, dimY);
+      ctx.stroke();
 
-          ctx.strokeStyle = "rgba(147, 172, 199, 0.42)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(pL.x, pL.y + 8);
-          ctx.lineTo(pL.x, dimY + 4);
-          ctx.moveTo(pR.x, pR.y + 8);
-          ctx.lineTo(pR.x, dimY + 4);
-          ctx.moveTo(pL.x, dimY);
-          ctx.lineTo(pR.x, dimY);
-          ctx.stroke();
+      ctx.font = "500 9.5px JetBrains Mono, monospace";
+      ctx.fillStyle = "rgba(203, 213, 225, 0.78)";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(`d = ${this.result.d_km.toFixed(1)} km`, (pL.x + pR.x) / 2, dimY - 3);
 
-          ctx.font = "500 10px JetBrains Mono, monospace";
-          ctx.fillStyle = "rgba(203, 213, 225, 0.8)";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "bottom";
-          ctx.fillText(
-            `d = ${this.result.d_km.toFixed(1)} km (saddle offset d/2)`,
-            (pL.x + pR.x) / 2,
-            dimY - 3
-          );
-        }
-      }
-
-      // Highlighted worst-case exposure chord Δx_min [ASM-006]
       if (this.result.delta_x_min_km > 0) {
-        const pEntry = this.worldToScreen(xTrack, tl.y_entry_km);
-        const pExit = this.worldToScreen(xTrack, tl.y_exit_km);
+        const pEntry = this.worldToScreen(tl.x_track_km, tl.y_entry_km);
+        const pExit = this.worldToScreen(tl.x_track_km, tl.y_exit_km);
 
-        // Soft glow under chord
-        ctx.strokeStyle = "rgba(251, 191, 36, 0.25)";
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.24)";
         ctx.lineWidth = 7;
         ctx.beginPath();
         ctx.moveTo(pEntry.x, pEntry.y);
         ctx.lineTo(pExit.x, pExit.y);
         ctx.stroke();
 
-        // Crisp chord line
         ctx.strokeStyle = "#fbbf24";
         ctx.lineWidth = 2.4;
         ctx.beginPath();
@@ -618,46 +591,45 @@
         ctx.lineTo(pExit.x, pExit.y);
         ctx.stroke();
 
-        // Entry (t=0) and Exit (t=t_exp) diamond markers
         this._drawDiamond(ctx, pEntry.x, pEntry.y, 4.5, "#fb7185", "#091321");
         this._drawDiamond(ctx, pExit.x, pExit.y, 4.5, "#fbbf24", "#091321");
 
-        // Inline callouts
-        ctx.font = "600 10px JetBrains Mono, monospace";
+        ctx.font = "600 9.5px JetBrains Mono, monospace";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         ctx.fillStyle = "#fda4af";
-        ctx.fillText("t = 0 (Entry)", pEntry.x + 9, pEntry.y - 2);
+        ctx.fillText("t = 0", pEntry.x + 10, pEntry.y);
         ctx.fillStyle = "#fde68a";
-        ctx.fillText("t = t_exp (Exit)", pExit.x + 9, pExit.y + 2);
+        ctx.fillText("t = t_exp", pExit.x + 10, pExit.y);
 
-        // Place Δx_min callout cleanly above the picket axis so it never overlaps P-xx pins
-        this._drawPillLabel(
+        // Offset Δx_min pill cleanly to the left of entry point (never overlapping P-01)
+        this.drawPillOffset(
           ctx,
-          pEntry.x - 62,
-          pEntry.y - 4,
+          pEntry.x,
+          pEntry.y,
+          "left",
+          16,
           `Δx_min ${this.result.delta_x_min_km.toFixed(1)} km`,
           "rgba(15, 23, 42, 0.92)",
           "#fde68a",
-          "rgba(251, 191, 36, 0.65)"
+          "rgba(251, 191, 36, 0.65)",
+          false
         );
       }
 
       ctx.restore();
     }
 
-    /* ---------------- Layer 5: Passive Sensor Capability Pins ---------------- */
+    /* ---------------- Layer 4: Canonical 2 Passive Sensor Pins (Clickable) ---------------- */
     _renderSensorNodes(ctx) {
-      const W = this.result.inputs.corridor_width_km;
+      const b = this._computeWorldBounds(this.result);
       const yPicket = this.result.timeline.y_picket_km;
-
-      // Horizontal picket axis line
-      const pLeft = this.worldToScreen(0, yPicket);
-      const pRight = this.worldToScreen(W, yPicket);
+      const pLeft = this.worldToScreen(b.minX, yPicket);
+      const pRight = this.worldToScreen(b.maxX, yPicket);
 
       ctx.save();
       ctx.setLineDash([6, 6]);
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.3)";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.28)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(pLeft.x, pLeft.y);
@@ -665,82 +637,89 @@
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Render homogeneous passive capability pins (diamonds with acoustic ring — NOT hulls/UXVs)
       for (const node of this.result.nodes) {
         const p = this.worldToScreen(node.x_km, node.y_km);
-        const isHovered = this.hoveredNode === node.index;
-        const r = isHovered ? 7 : 5.5;
+        const isSel = this.selectedEntity === "picket";
+        const r = isSel ? 7 : 6;
 
-        // Outer sensor halo
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
-        ctx.strokeStyle = isHovered
-          ? "rgba(125, 211, 252, 0.85)"
-          : "rgba(56, 189, 248, 0.35)";
-        ctx.lineWidth = 1.2;
+        ctx.arc(p.x, p.y, r + 4.5, 0, Math.PI * 2);
+        ctx.strokeStyle = isSel ? "rgba(125, 211, 252, 0.92)" : "rgba(56, 189, 248, 0.42)";
+        ctx.lineWidth = isSel ? 1.8 : 1.2;
         ctx.stroke();
 
-        // Capability pin diamond
         this._drawDiamond(ctx, p.x, p.y, r, "#38bdf8", "#071423");
 
-        // Node label if spacing allows readability
-        if (this.result.d_km * this.scale >= 28 || isHovered) {
-          ctx.font = "600 9.5px JetBrains Mono, monospace";
-          ctx.fillStyle = isHovered ? "#ffffff" : "rgba(186, 230, 253, 0.88)";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "bottom";
-          ctx.fillText(node.label, p.x, p.y - 10);
-        }
+        ctx.font = "600 10px JetBrains Mono, monospace";
+        ctx.fillStyle = isSel ? "#ffffff" : "rgba(186, 230, 253, 0.9)";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(node.label, p.x, p.y - 11);
+
+        this.registerHitTarget({
+          type: "picket",
+          id: node.label,
+          label: `Passive Picket Node ${node.label}`,
+          sublabel: `L=${this.result.inputs.array_length_m}m · R_eff=${this.result.r_eff_km.toFixed(1)}km · d=${this.result.d_km.toFixed(1)}km`,
+          x: p.x,
+          y: p.y,
+          r: 18,
+          priority: 3,
+        });
       }
       ctx.restore();
     }
 
-    /* ---------------- Layer 6: Animated Yasen-M Submarine & Segmented Wake ---------------- */
+    /* ---------------- Layer 6: Animated Yasen-M Submarine, Travel Path & Offset Nameplate ---------------- */
     _renderSubmarineTrack(ctx) {
       if (!this.subState) return;
       const tl = this.result.timeline;
       const subX = this.subState.x_km;
       const subY = this.subState.y_km;
       const detected = this.subState.detected;
+      const tr = this.result.tracking || null;
+      const trackerLocked = Boolean(
+        tr &&
+          tr.handoff_pass &&
+          this.subState.t_s >= tr.t_handoff_s &&
+          subY <= tr.y_horizon_end_km + 0.5
+      );
 
       const pSub = this.worldToScreen(subX, subY);
 
       ctx.save();
 
-      // 6a. Faded wake trail (tail behind submarine up to wakeLengthKm)
-      const wakeLengthKm = Math.max(8, this.result.inputs.transit_depth_km * 0.28);
-      const wakeStartKm = Math.max(tl.y_start_km, subY - wakeLengthKm);
-      const steps = 28;
-      if (subY > wakeStartKm) {
-        for (let i = 0; i < steps; i++) {
-          const f0 = i / steps;
-          const f1 = (i + 1) / steps;
-          const y0 = wakeStartKm + (subY - wakeStartKm) * f0;
-          const y1 = wakeStartKm + (subY - wakeStartKm) * f1;
-          const yMid = (y0 + y1) / 2;
+      // 6a. Full transparent travel path from t_start up to subY (desaturated outside active detection)
+      const pStart = this.worldToScreen(subX, tl.y_start_km);
+      if (subY > tl.y_start_km) {
+        // Base historical travel ribbon (transparent)
+        ctx.strokeStyle = "rgba(148, 184, 218, 0.24)";
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(pStart.x, pStart.y);
+        ctx.lineTo(pSub.x, pSub.y);
+        ctx.stroke();
 
-          const segInside =
-            this.result.delta_x_min_km > 0 &&
-            yMid >= tl.y_entry_km &&
-            yMid <= tl.y_exit_km;
-
-          const a0 = this.worldToScreen(subX, y0);
-          const a1 = this.worldToScreen(subX, y1);
-          const alpha = Math.pow(f1, 1.5) * (segInside ? 0.85 : 0.45);
-
-          ctx.strokeStyle = segInside
-            ? `rgba(255, 107, 107, ${alpha.toFixed(3)})`
-            : `rgba(148, 184, 218, ${alpha.toFixed(3)})`;
-          ctx.lineWidth = segInside ? 3.4 : 2.2;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(a0.x, a0.y);
-          ctx.lineTo(a1.x, a1.y);
-          ctx.stroke();
+        // Highlight active barrier-detected chord portion already traversed
+        if (this.result.delta_x_min_km > 0 && subY > tl.y_entry_km) {
+          const detEndY = Math.min(subY, tl.y_exit_km);
+          if (detEndY > tl.y_entry_km) {
+            const pA = this.worldToScreen(subX, tl.y_entry_km);
+            const pB = this.worldToScreen(subX, detEndY);
+            ctx.strokeStyle = detected
+              ? "rgba(255, 107, 107, 0.52)"
+              : "rgba(148, 163, 184, 0.34)"; // Desaturates after exiting barrier
+            ctx.lineWidth = 4.5;
+            ctx.beginPath();
+            ctx.moveTo(pA.x, pA.y);
+            ctx.lineTo(pB.x, pB.y);
+            ctx.stroke();
+          }
         }
       }
 
-      // 6b. Active acoustic bearing lines from detecting passive node(s) when inside R_eff
+      // 6b. Active acoustic bearing lines from P-01 / P-02 while inside R_eff
       if (detected) {
         const rEff = this.result.r_eff_km;
         for (const node of this.result.nodes) {
@@ -759,23 +738,27 @@
           }
         }
 
-        // Pulsing active detection sonar ring around submarine
         const pulse = (Math.sin(this.animPhase * 4.5) + 1) * 0.5;
         ctx.beginPath();
-        ctx.arc(pSub.x, pSub.y, 15 + pulse * 9, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(255, 92, 92, ${(0.75 - pulse * 0.45).toFixed(3)})`;
-        ctx.lineWidth = 2;
+        ctx.arc(pSub.x, pSub.y, 15 + pulse * 8, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 92, 92, ${(0.72 - pulse * 0.42).toFixed(3)})`;
+        ctx.lineWidth = 1.8;
         ctx.stroke();
       }
 
-      // 6c. Crisp top-down Yasen-M SSGN vector silhouette pointing South (+y)
-      this._drawYasenMIcon(ctx, pSub.x, pSub.y, detected, this.subState.status);
+      // Selection ring if user clicked the submarine
+      if (this.selectedEntity === "threat") {
+        ctx.beginPath();
+        ctx.arc(pSub.x, pSub.y, 19, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
 
-      // 6d. Tactical contact tag cleanly offset from picket row so sensor pins stay unobstructed
-      const tr = this.result.tracking || null;
-      const trackerLocked = Boolean(
-        tr && tr.handoff_pass && this.subState.t_s >= tr.t_handoff_s && subY <= tr.y_prosecute_end_km + 0.5
-      );
+      // 6c. Crisp top-down Yasen-M silhouette
+      this._drawYasenMIcon(ctx, pSub.x, pSub.y, detected, trackerLocked, this.subState.status);
+
+      // 6d. Strictly offset nameplate (left edge >= 24px right of submarine center — NEVER covers icon!)
       const statusTextMap = {
         PRE_ENTRY: "YASEN-M · UNDETECTED",
         DETECTED: "YASEN-M · BARRIER DETECT",
@@ -800,74 +783,71 @@
         : "rgba(148, 163, 184, 0.45)";
 
       const pPicketY = this.worldToScreen(subX, tl.y_picket_km).y;
-      const nearPicket = Math.abs(pSub.y - pPicketY) < 26;
-      const tagX = pSub.x + 96;
-      const tagY = nearPicket ? pPicketY - 30 : pSub.y;
+      const nearPicket = Math.abs(pSub.y - pPicketY) < 22;
+      const pillY = nearPicket ? pSub.y - 22 : pSub.y;
 
-      // Subtle leader line from submarine to pill when offset vertically
-      if (nearPicket) {
-        ctx.strokeStyle = border;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(pSub.x + 12, pSub.y - 6);
-        ctx.lineTo(tagX - 78, tagY + 4);
-        ctx.stroke();
-      }
+      this.drawPillOffset(ctx, pSub.x, pillY, "right", 24, tagText, bg, fg, border, true, pSub.x + 8, pSub.y);
 
-      this._drawPillLabel(ctx, tagX, tagY, tagText, bg, fg, border);
+      this.registerHitTarget({
+        type: "threat",
+        id: "yasen_m",
+        label: "Yasen-M (Project 885M SSGN)",
+        sublabel: `${this.result.sub_speed_mode.toUpperCase()} · ${this.result.v_sub_knots.toFixed(1)} kt`,
+        x: pSub.x,
+        y: pSub.y,
+        r: 20,
+        priority: 5,
+      });
 
       ctx.restore();
     }
 
-    _drawYasenMIcon(ctx, cx, cy, detected, status) {
+    _drawYasenMIcon(ctx, cx, cy, detected, trackerLocked, status) {
       ctx.save();
       ctx.translate(cx, cy);
 
-      const hullFill = detected
+      const hullFill = trackerLocked
+        ? "#34d399"
+        : detected
         ? "#ff5c5c"
         : status === "CONTACT_LOST"
-        ? "#94a3b8"
-        : "#64748b";
-      const hullStroke = detected ? "#fff1f2" : "#cbd5e1";
+        ? "#64748b"
+        : "#7b8da6";
+      const hullStroke = trackerLocked || detected ? "#ffffff" : "#cbd5e1";
 
-      // Subtle glow when detected
-      if (detected) {
-        ctx.shadowColor = "rgba(255, 92, 92, 0.85)";
-        ctx.shadowBlur = 12;
+      if (detected || trackerLocked) {
+        ctx.shadowColor = trackerLocked ? "rgba(52, 211, 153, 0.75)" : "rgba(255, 92, 92, 0.8)";
+        ctx.shadowBlur = 10;
       }
 
-      // Stern stabilizers (top since heading is downward / South)
       ctx.fillStyle = hullFill;
       ctx.strokeStyle = hullStroke;
       ctx.lineWidth = 1.1;
 
       ctx.beginPath();
-      ctx.moveTo(-6, -12);
-      ctx.lineTo(6, -12);
-      ctx.lineTo(4.5, -9);
-      ctx.lineTo(-4.5, -9);
+      ctx.moveTo(-5.5, -11.5);
+      ctx.lineTo(5.5, -11.5);
+      ctx.lineTo(4.2, -8.5);
+      ctx.lineTo(-4.2, -8.5);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Streamlined tear-drop SSGN hull pointing downward (+y)
       ctx.beginPath();
-      ctx.moveTo(0, -14); // Stern tip
-      ctx.quadraticCurveTo(4.5, -8, 4.2, 2);
-      ctx.quadraticCurveTo(4.0, 11, 0, 14.5); // Bow
-      ctx.quadraticCurveTo(-4.0, 11, -4.2, 2);
-      ctx.quadraticCurveTo(-4.5, -8, 0, -14);
+      ctx.moveTo(0, -13.5);
+      ctx.quadraticCurveTo(4.2, -7.5, 4.0, 2);
+      ctx.quadraticCurveTo(3.8, 10.5, 0, 14);
+      ctx.quadraticCurveTo(-3.8, 10.5, -4.0, 2);
+      ctx.quadraticCurveTo(-4.2, -7.5, 0, -13.5);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Forward sail / conning tower
       ctx.shadowBlur = 0;
-      ctx.fillStyle = detected ? "#ffe4e6" : "#e2e8f0";
+      ctx.fillStyle = "#f8fafc";
       ctx.beginPath();
-      ctx.roundRect(-1.5, 1.5, 3, 5.5, 1.2);
+      ctx.roundRect(-1.4, 1.5, 2.8, 5.2, 1.1);
       ctx.fill();
-
       ctx.restore();
     }
 
@@ -882,20 +862,36 @@
       ctx.fillStyle = fill;
       ctx.fill();
       ctx.strokeStyle = stroke;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.4;
       ctx.stroke();
       ctx.restore();
     }
 
-    _drawPillLabel(ctx, cx, cy, text, bg, fg, border) {
+    /**
+     * Draw a pill strictly offset from an icon center so it NEVER overlaps the vehicle icon.
+     */
+    drawPillOffset(ctx, anchorX, pillY, side, gapPx, text, bg, fg, border, drawLeader = true, leaderFromX = null, leaderFromY = null) {
       ctx.save();
-      ctx.font = "600 10px JetBrains Mono, monospace";
+      ctx.font = "600 9.5px JetBrains Mono, monospace";
       const metrics = ctx.measureText(text);
       const padX = 7;
       const w = metrics.width + padX * 2;
-      const h = 19;
+      const h = 18;
+      const cx = side === "right" ? anchorX + gapPx + w / 2 : anchorX - gapPx - w / 2;
       const x = cx - w / 2;
-      const y = cy - h / 2;
+      const y = pillY - h / 2;
+
+      if (drawLeader) {
+        const fx = leaderFromX !== null ? leaderFromX : anchorX + (side === "right" ? 8 : -8);
+        const fy = leaderFromY !== null ? leaderFromY : pillY;
+        const tx = side === "right" ? x : x + w;
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(tx, pillY);
+        ctx.stroke();
+      }
 
       ctx.fillStyle = bg;
       ctx.strokeStyle = border;
@@ -908,14 +904,36 @@
       ctx.fillStyle = fg;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
+      ctx.fillText(text, cx, pillY + 0.5);
+      ctx.restore();
+    }
+
+    drawPillCentered(ctx, cx, cy, text, bg, fg, border) {
+      ctx.save();
+      ctx.font = "600 9.5px JetBrains Mono, monospace";
+      const metrics = ctx.measureText(text);
+      const padX = 7;
+      const w = metrics.width + padX * 2;
+      const h = 18;
+      ctx.fillStyle = bg;
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = fg;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
       ctx.fillText(text, cx, cy + 0.5);
       ctx.restore();
     }
 
     _renderScaleBar(ctx) {
-      const targetPx = 90;
+      const targetPx = 85;
       const rawKm = targetPx / this.scale;
-      const nice = [1, 2, 5, 10, 20, 25, 50, 100, 200];
+      const nice = [1, 2, 5, 10, 20, 25, 50, 100];
       let barKm = nice[nice.length - 1];
       for (const n of nice) {
         if (n >= rawKm) {
@@ -924,12 +942,12 @@
         }
       }
       const barPx = barKm * this.scale;
-      const x = 18;
-      const y = 20;
+      const x = 16;
+      const y = 18;
 
       ctx.save();
       ctx.strokeStyle = "rgba(203, 213, 225, 0.72)";
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(x, y - 4);
       ctx.lineTo(x, y);
@@ -937,7 +955,7 @@
       ctx.lineTo(x + barPx, y - 4);
       ctx.stroke();
 
-      ctx.font = "600 10px JetBrains Mono, monospace";
+      ctx.font = "600 9.5px JetBrains Mono, monospace";
       ctx.fillStyle = "rgba(203, 213, 225, 0.85)";
       ctx.textAlign = "center";
       ctx.textBaseline = "top";

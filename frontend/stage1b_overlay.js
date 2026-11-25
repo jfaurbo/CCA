@@ -1,16 +1,76 @@
 /**
- * Stage 1b Behind-Picket Tracking Distribution, AOU Growth, & Handoff Canvas Overlay.
+ * Stage 1b Behind-Picket Tracking Overlay Renderer.
  *
- * Plugs cleanly into BarrierCanvasRenderer's "stage1b_tracking_overlay" layer hook.
- * All distribution counts, coordinates, feasibility, and handoff times are computed
- * strictly by the Python backend (backend/tracking_model.py).
+ * Features:
+ * - Transparent accumulated travel paths over time for every moving vehicle.
+ * - Automatic desaturation when a vehicle/sensor is no longer engaged.
+ * - True 2-helo alternating dipping leapfrog (HELO-A / HELO-B): max 1-2 range rings
+ *   ever visible, active dipper highlighted, departing ring vanishes immediately.
+ * - Trajectory-aware tapered UUV relay field with lateral intercept trails & comm-surface pop-up.
+ * - Width-aware offset nameplates guaranteed never to cover moving icons.
+ * - Clickable hit targets on every tracker & AOU datum.
  */
 
 (function (global) {
   "use strict";
 
-  function clamp(v, lo, hi) {
-    return Math.max(lo, Math.min(hi, v));
+  const PALETTES = [
+    {
+      // Slot 0: Emerald / Teal (USV, HELO-A, UUV odd, MPA)
+      stroke: "rgba(52, 211, 153, 0.92)",
+      fill: "rgba(16, 185, 129, 0.14)",
+      path: "rgba(52, 211, 153, 0.36)",
+      icon: "#34d399",
+      pillBg: "rgba(6, 78, 59, 0.92)",
+      pillFg: "#a7f3d0",
+    },
+    {
+      // Slot 1: Violet / Indigo (HELO-B, UUV even)
+      stroke: "rgba(167, 139, 250, 0.92)",
+      fill: "rgba(139, 92, 246, 0.14)",
+      path: "rgba(167, 139, 250, 0.36)",
+      icon: "#a78bfa",
+      pillBg: "rgba(46, 16, 101, 0.92)",
+      pillFg: "#ddd6fe",
+    },
+  ];
+
+  const DESAT = {
+    stroke: "rgba(148, 163, 184, 0.45)",
+    fill: "rgba(148, 163, 184, 0.05)",
+    path: "rgba(148, 163, 184, 0.22)",
+    icon: "#64748b",
+    pillBg: "rgba(15, 23, 42, 0.82)",
+    pillFg: "#94a3b8",
+  };
+
+  function sampleVehicle(vehicle, tS) {
+    const wps = vehicle.waypoints || [];
+    if (wps.length === 0) return null;
+    if (tS <= wps[0].t_s) {
+      return { ...wps[0], trail: [wps[0]] };
+    }
+    const trail = [wps[0]];
+    for (let i = 0; i < wps.length - 1; i++) {
+      const w0 = wps[i];
+      const w1 = wps[i + 1];
+      if (tS <= w1.t_s) {
+        const span = Math.max(1e-6, w1.t_s - w0.t_s);
+        const frac = Math.max(0, Math.min(1, (tS - w0.t_s) / span));
+        const cur = {
+          t_s: tS,
+          x_km: w0.x_km + frac * (w1.x_km - w0.x_km),
+          y_km: w0.y_km + frac * (w1.y_km - w0.y_km),
+          state: w0.state,
+          bubble_active: w0.bubble_active,
+        };
+        trail.push(cur);
+        return { ...cur, trail };
+      }
+      trail.push(w1);
+    }
+    const last = wps[wps.length - 1];
+    return { ...last, trail };
   }
 
   function renderStage1bOverlay(ctx, renderer) {
@@ -20,444 +80,360 @@
 
     const tr = result.tracking;
     const tl = result.timeline;
-    const W = result.inputs.corridor_width_km;
     const tS = subState ? subState.t_s : tl.t_start_s;
     const hasCue = !result.has_coverage_gap && result.delta_x_min_km > 0;
 
-    // 1. Behind-picket prosecution depth zone [y_picket .. y_prosecute_end]
-    _renderProsecutionZone(ctx, renderer, W, tr);
+    // 1. Background field nodes (tapered UUV neighbor grid or standby neighbor station)
+    _renderFieldNodes(ctx, renderer, tr);
 
-    // 2. Automated behind-picket distribution & archetype-specific animated visuals
-    if (tr.mode === "uuv_relay_field") {
-      _renderUuvRelayField(ctx, renderer, result, tr, tS, hasCue);
-    } else {
-      _renderStationedResponder(ctx, renderer, result, tr, tS, hasCue);
-    }
+    // 2. Dropped/splashed static sensors (Sonobuoys & Rocket sensors — desaturate after sub exits!)
+    _renderSensorDrops(ctx, renderer, tr, tS, hasCue);
 
     // 3. Expanding / Locked AOU Ring r_AOU(t) = r_0 + v_sub * t [ASM-011]
     _renderAouAndHandoff(ctx, renderer, result, tr, tS, hasCue);
+
+    // 4. All animated behind-picket vehicles with transparent travel paths & desaturation
+    _renderAnimatedVehicles(ctx, renderer, result, tr, tS, hasCue);
   }
 
-  function _renderProsecutionZone(ctx, renderer, W, tr) {
-    const pTopLeft = renderer.worldToScreen(0, tr.y_prosecute_start_km);
-    const pBotRight = renderer.worldToScreen(W, tr.y_prosecute_end_km);
-    const zW = pBotRight.x - pTopLeft.x;
-    const zH = pBotRight.y - pTopLeft.y;
-
-    ctx.save();
-    ctx.fillStyle = "rgba(99, 102, 241, 0.055)";
-    ctx.fillRect(pTopLeft.x, pTopLeft.y, zW, zH);
-
-    // Prosecution boundary line at y_picket + D_prosecute
-    ctx.setLineDash([7, 5]);
-    ctx.strokeStyle = "rgba(129, 140, 248, 0.55)";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(pTopLeft.x, pBotRight.y);
-    ctx.lineTo(pBotRight.x, pBotRight.y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.font = "600 10px JetBrains Mono, monospace";
-    ctx.fillStyle = "rgba(165, 180, 252, 0.82)";
-    ctx.textAlign = "right";
-    ctx.textBaseline = "bottom";
-    ctx.fillText(
-      `D_prosecute = ${tr.d_prosecute_km.toFixed(0)} km · ${tr.archetype_name.toUpperCase()}`,
-      pBotRight.x - 10,
-      pBotRight.y - 5
-    );
-    ctx.restore();
-  }
-
-  /* ---------------- UUV Relay Field / Comm-Surface [ASM-014] ---------------- */
-  function _renderUuvRelayField(ctx, renderer, result, tr, tS, hasCue) {
-    const rPx = tr.r_track_eff_km * renderer.scale;
-
-    // Index active column relay events by asset_id
-    const relayById = new Map();
-    for (const ev of tr.relay_events) {
-      relayById.set(ev.asset_id, ev);
-    }
-
+  function _renderFieldNodes(ctx, renderer, tr) {
+    if (!tr.field_nodes || tr.field_nodes.length === 0) return;
     ctx.save();
 
-    // 1. Background calculated-density UUV field nodes
-    for (const stn of tr.stations) {
-      const p = renderer.worldToScreen(stn.x_km, stn.y_km);
-      const isTrackCol = stn.is_responder;
-
-      if (!isTrackCol) {
-        // Subtle field coverage bubble
+    if (tr.mode === "uuv_relay_field") {
+      // Visually illustrate trajectory-aware front-to-back tapered UUV field [ASM-018]
+      for (const node of tr.field_nodes) {
+        const p = renderer.worldToScreen(node.x_km, node.y_km);
+        const rPx = node.r_bubble_km * renderer.scale;
         if (rPx >= 4) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, rPx, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(45, 212, 191, 0.03)";
+          ctx.fillStyle = "rgba(45, 212, 191, 0.025)";
           ctx.fill();
           ctx.strokeStyle = "rgba(45, 212, 191, 0.14)";
           ctx.lineWidth = 0.8;
           ctx.stroke();
         }
-        // Compact UUV field node marker
-        ctx.fillStyle = "rgba(94, 234, 212, 0.45)";
+        ctx.fillStyle = "rgba(94, 234, 212, 0.42)";
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 2.8, 0, Math.PI * 2);
         ctx.fill();
+
+        renderer.registerHitTarget({
+          type: "tracker",
+          archetypeId: tr.archetype_id,
+          id: node.id,
+          label: `Tapered UUV Field (Tier ${node.tier + 1})`,
+          sublabel: `Field count: ${tr.calculated_sizing_summary}`,
+          x: p.x,
+          y: p.y,
+          r: 12,
+          priority: 1,
+        });
+      }
+    } else {
+      // Neighbor standby station marker showing calculated optimal lateral spacing S_lat
+      for (const node of tr.field_nodes) {
+        const p = renderer.worldToScreen(node.x_km, node.y_km);
+        ctx.fillStyle = "rgba(148, 163, 184, 0.35)";
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = "500 9px JetBrains Mono, monospace";
+        ctx.fillStyle = "rgba(148, 163, 184, 0.58)";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("ADJ. STANDBY", p.x, p.y + 8);
       }
     }
+    ctx.restore();
+  }
 
-    // 2. Relay chain connectors along submarine track column
-    if (tr.relay_events.length >= 2) {
-      ctx.setLineDash([3, 4]);
-      ctx.strokeStyle = "rgba(45, 212, 191, 0.45)";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      for (let i = 0; i < tr.relay_events.length; i++) {
-        const p = renderer.worldToScreen(tr.relay_events[i].x_km, tr.relay_events[i].y_km);
-        if (i === 0) ctx.moveTo(p.x, p.y);
-        else ctx.lineTo(p.x, p.y);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+  function _renderSensorDrops(ctx, renderer, tr, tS, hasCue) {
+    if (!hasCue || !tr.sensor_drops || tr.sensor_drops.length === 0) return;
+    ctx.save();
+    for (const drop of tr.sensor_drops) {
+      if (tS < drop.t_deploy_s) continue;
+      const p = renderer.worldToScreen(drop.x_km, drop.y_km);
+      const rPx = drop.r_bubble_km * renderer.scale;
+      const isEngaged = tS <= drop.t_release_s;
 
-    // 3. Active column UUV nodes: STANDBY -> TRACKING -> COMM_SURFACE (pop-up!)
-    const subY = result.timeline.y_entry_km + result.timeline.v_km_s * tS;
-    const pSub = renderer.worldToScreen(result.timeline.x_track_km, subY);
-
-    for (const ev of tr.relay_events) {
-      const p = renderer.worldToScreen(ev.x_km, ev.y_km);
-      const isTracking =
-        hasCue && tr.feasible && tS >= ev.t_acquire_s && tS <= ev.t_release_s;
-      const isSurfacing =
-        hasCue &&
-        tr.feasible &&
-        ev.t_surface_end_s !== null &&
-        tS > ev.t_release_s &&
-        tS <= ev.t_surface_end_s;
-      const isDone =
-        hasCue &&
-        tr.feasible &&
-        ev.t_surface_end_s !== null &&
-        tS > ev.t_surface_end_s;
-
-      // Relay cell bubble
       ctx.beginPath();
       ctx.arc(p.x, p.y, rPx, 0, Math.PI * 2);
-      if (isTracking) {
-        ctx.fillStyle = "rgba(16, 185, 129, 0.20)";
-        ctx.strokeStyle = "rgba(52, 211, 153, 0.92)";
-        ctx.lineWidth = 1.8;
-      } else if (isSurfacing) {
-        ctx.fillStyle = "rgba(56, 189, 248, 0.10)";
-        ctx.strokeStyle = "rgba(125, 211, 252, 0.55)";
-        ctx.lineWidth = 1.1;
+      if (isEngaged) {
+        const isRocket = drop.kind === "rocket_splash";
+        ctx.fillStyle = isRocket ? "rgba(251, 146, 60, 0.16)" : "rgba(16, 185, 129, 0.15)";
+        ctx.strokeStyle = isRocket ? "rgba(251, 146, 60, 0.90)" : "rgba(52, 211, 153, 0.88)";
+        ctx.lineWidth = 1.7;
       } else {
-        ctx.fillStyle = "rgba(45, 212, 191, 0.06)";
-        ctx.strokeStyle = "rgba(45, 212, 191, 0.34)";
-        ctx.lineWidth = 1;
+        // Desaturate past dropped sensors once submarine exits bubble
+        ctx.fillStyle = DESAT.fill;
+        ctx.strokeStyle = DESAT.stroke;
+        ctx.lineWidth = 0.9;
       }
       ctx.fill();
       ctx.stroke();
 
-      // Acoustic tracking vector when actively relaying contact
-      if (isTracking) {
+      ctx.fillStyle = isEngaged ? "#f8fafc" : "#64748b";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, isEngaged ? 3.5 : 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (isEngaged) {
+        renderer.drawPillOffset(
+          ctx,
+          p.x,
+          p.y,
+          "left",
+          16,
+          drop.asset_id,
+          "rgba(15, 23, 42, 0.9)",
+          drop.kind === "rocket_splash" ? "#fdba74" : "#a7f3d0",
+          drop.kind === "rocket_splash" ? "#fb923c" : "#34d399",
+          true
+        );
+      }
+
+      renderer.registerHitTarget({
+        type: "tracker",
+        archetypeId: tr.archetype_id,
+        id: drop.asset_id,
+        label: `${drop.asset_id} (${tr.archetype_name})`,
+        sublabel: `R_eff = ${drop.r_bubble_km.toFixed(1)} km`,
+        x: p.x,
+        y: p.y,
+        r: 14,
+        priority: 3,
+      });
+    }
+    ctx.restore();
+  }
+
+  function _renderAnimatedVehicles(ctx, renderer, result, tr, tS, hasCue) {
+    if (!tr.vehicles || tr.vehicles.length === 0) return;
+
+    const tl = result.timeline;
+    const subY = tl.y_entry_km + tl.v_km_s * tS;
+    const pSub = renderer.worldToScreen(tl.x_track_km, subY);
+
+    ctx.save();
+
+    for (const veh of tr.vehicles) {
+      const sample = sampleVehicle(veh, tS);
+      if (!sample) continue;
+
+      const isDisengaged = sample.state === "DISENGAGED";
+      const isStandby = sample.state === "STANDBY";
+      const isCommSurface = sample.state === "COMM_SURFACE";
+      const isDipping = sample.state === "DIPPING";
+      const isEngaged = sample.state === "ENGAGED" || isDipping;
+      const isTransiting = sample.state === "TRANSITING";
+
+      // Rockets only draw once launched
+      if (veh.kind === "rocket" && isStandby) continue;
+
+      const basePal = PALETTES[veh.color_slot % PALETTES.length];
+      const pal = isDisengaged ? DESAT : basePal;
+
+      // 1. Accumulated transparent travel path over time (desaturates when disengaged!)
+      if (sample.trail.length >= 2) {
         ctx.save();
-        ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = "rgba(52, 211, 153, 0.85)";
-        ctx.lineWidth = 1.6;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = isDisengaged ? 2.2 : 3.2;
+        ctx.strokeStyle =
+          veh.kind === "rocket"
+            ? isDisengaged
+              ? "rgba(148, 163, 184, 0.22)"
+              : "rgba(251, 146, 60, 0.55)"
+            : isDisengaged
+            ? DESAT.path
+            : basePal.path;
         ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
+        for (let i = 0; i < sample.trail.length; i++) {
+          const pt = renderer.worldToScreen(sample.trail[i].x_km, sample.trail[i].y_km);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Subtle origin ghost dot at launch standby position
+        const pOrigin = renderer.worldToScreen(sample.trail[0].x_km, sample.trail[0].y_km);
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(pOrigin.x, pOrigin.y, 3.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Rocket disappears as a flying icon once splashed (sensor drop bubble remains)
+      if (veh.kind === "rocket" && isDisengaged) continue;
+
+      const pVeh = renderer.worldToScreen(sample.x_km, sample.y_km);
+
+      // 2. Active sensor bubble — ONLY drawn when sample.bubble_active is TRUE!
+      //    (Guarantees Helos show max 1-2 rings and departing ring vanishes immediately!)
+      if (sample.bubble_active && veh.r_bubble_km > 0 && hasCue && tr.feasible) {
+        const rPx = veh.r_bubble_km * renderer.scale;
+        ctx.beginPath();
+        ctx.arc(pVeh.x, pVeh.y, rPx, 0, Math.PI * 2);
+        ctx.fillStyle = pal.fill;
+        ctx.fill();
+        ctx.strokeStyle = pal.stroke;
+        ctx.lineWidth = isDipping ? 2.2 : 1.7;
+        ctx.stroke();
+
+        // Active dipping sonar ping ripple for highlighted dipping helo
+        if (isDipping) {
+          const ping = (renderer.animPhase * 1.15 + veh.color_slot * 0.4) % 1;
+          ctx.beginPath();
+          ctx.arc(pVeh.x, pVeh.y, rPx * ping, 0, Math.PI * 2);
+          ctx.strokeStyle =
+            veh.color_slot === 0
+              ? `rgba(52, 211, 153, ${(0.72 * (1 - ping)).toFixed(3)})`
+              : `rgba(196, 181, 253, ${(0.72 * (1 - ping)).toFixed(3)})`;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+
+        // Acoustic contact line to submarine when actively tracking/dipping
+        ctx.save();
+        ctx.setLineDash([3, 4]);
+        ctx.strokeStyle = pal.stroke;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(pVeh.x, pVeh.y);
         ctx.lineTo(pSub.x, pSub.y);
         ctx.stroke();
         ctx.restore();
       }
 
-      // Pop-up Comm-Surface expanding RF/Satcom ripples after finishing track leg
-      if (isSurfacing) {
-        const surfFrac = clamp(
-          (tS - ev.t_release_s) / Math.max(1, ev.t_surface_end_s - ev.t_release_s),
-          0,
-          1
-        );
-        const pulse = (renderer.animPhase * 1.4 + ev.tier_index * 0.3) % 1;
+      // 3. UUV Pop-up Comm-Surface RF/satcom uplink ripple
+      if (isCommSurface && hasCue) {
+        const pulse = (renderer.animPhase * 1.3 + veh.color_slot * 0.35) % 1;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 7 + pulse * 14, 0, Math.PI * 2);
+        ctx.arc(pVeh.x, pVeh.y, 7 + pulse * 13, 0, Math.PI * 2);
         ctx.strokeStyle = `rgba(125, 211, 252, ${(0.85 * (1 - pulse)).toFixed(3)})`;
         ctx.lineWidth = 1.6;
         ctx.stroke();
-
-        renderer._drawPillLabel(
-          ctx,
-          p.x - 62,
-          p.y,
-          `▲ SURF/COMMS ${Math.round(surfFrac * 100)}%`,
-          "rgba(12, 74, 110, 0.92)",
-          "#bae6fd",
-          "#38bdf8"
-        );
       }
 
-      // UUV core icon
-      ctx.fillStyle = isTracking
-        ? "#34d399"
-        : isSurfacing
+      // 4. Vehicle icon (bright highlight when actively dipping/engaged, desaturated when disengaged)
+      const isHighlighted = isEngaged || isCommSurface;
+      const iconFill = isCommSurface
         ? "#7dd3fc"
-        : isDone
-        ? "#475569"
-        : "#2dd4bf";
-      ctx.strokeStyle = "#061221";
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, isTracking || isSurfacing ? 5 : 3.8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+        : isDisengaged
+        ? DESAT.icon
+        : isStandby
+        ? "#94a3b8"
+        : veh.kind === "rocket"
+        ? "#fb923c"
+        : basePal.icon;
 
-      if (isTracking) {
-        renderer._drawPillLabel(
+      if (renderer.selectedEntity === "tracker" && !isDisengaged) {
+        ctx.beginPath();
+        ctx.arc(pVeh.x, pVeh.y, 13, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.7)";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+
+      _drawVehicleIcon(ctx, pVeh.x, pVeh.y, veh.kind, iconFill, isHighlighted);
+
+      // 5. Strictly offset nameplate (never covers icon!)
+      let tagText = null;
+      let pillBg = pal.pillBg;
+      let pillFg = pal.pillFg;
+      let pillBorder = pal.stroke;
+      let side = veh.color_slot === 1 && veh.kind === "helo" ? "right" : "left";
+
+      if (veh.kind === "helo") {
+        if (isDipping) {
+          tagText = `${veh.label} · DIPPING`;
+          side = "left";
+        } else if (isTransiting) {
+          tagText = `${veh.label} · LEAPFROG`;
+          pillBg = "rgba(15, 23, 42, 0.88)";
+          pillFg = "#cbd5e1";
+          side = veh.color_slot === 0 ? "left" : "right";
+        } else if (isStandby) {
+          tagText = `${veh.label} · STANDBY`;
+          pillBg = DESAT.pillBg;
+          pillFg = DESAT.pillFg;
+          pillBorder = DESAT.stroke;
+          side = veh.color_slot === 0 ? "left" : "right";
+        } else {
+          tagText = `${veh.label} · COMPLETE`;
+          side = veh.color_slot === 0 ? "left" : "right";
+        }
+      } else if (veh.kind === "uuv") {
+        if (isEngaged) {
+          tagText = `${veh.label} · RELAY TRACK`;
+          side = "left";
+        } else if (isCommSurface) {
+          tagText = `${veh.label} · ▲ SURF/COMMS`;
+          pillBg = "rgba(12, 74, 110, 0.92)";
+          pillFg = "#bae6fd";
+          pillBorder = "#38bdf8";
+          side = "left";
+        } else if (isTransiting) {
+          tagText = `${veh.label} · INTERCEPTING`;
+          pillBg = "rgba(15, 23, 42, 0.88)";
+          pillFg = "#99f6e4";
+          side = sample.x_km >= 0 ? "right" : "left";
+        }
+      } else {
+        if (isEngaged) {
+          tagText = `${veh.label} · TRACKING`;
+        } else if (isTransiting) {
+          tagText = `${veh.label} · TRANSIT (${tr.v_sprint_knots.toFixed(0)} kt)`;
+        } else if (isStandby) {
+          tagText = `${veh.label} · STANDBY`;
+          pillBg = DESAT.pillBg;
+          pillFg = DESAT.pillFg;
+          pillBorder = DESAT.stroke;
+        } else {
+          tagText = `${veh.label} · ${tr.handoff_pass ? "DISENGAGED" : "FAILED"}`;
+        }
+        side = sample.x_km > 4 ? "right" : "left";
+      }
+
+      if (tagText) {
+        renderer.drawPillOffset(
           ctx,
-          p.x - 56,
-          p.y,
-          `RELAY T${ev.tier_index + 1} TRACK`,
-          "rgba(6, 78, 59, 0.92)",
-          "#a7f3d0",
-          "#34d399"
+          pVeh.x,
+          pVeh.y,
+          side,
+          20,
+          tagText,
+          pillBg,
+          pillFg,
+          pillBorder,
+          true
         );
       }
-    }
 
-    // Field density annotation badge in bottom-left of prosecution zone
-    const pZoneBL = renderer.worldToScreen(0, tr.y_prosecute_end_km);
-    renderer._drawPillLabel(
-      ctx,
-      pZoneBL.x + 115,
-      pZoneBL.y - 16,
-      `UUV FIELD: ${tr.lateral_columns}×${tr.relay_tiers} (${tr.total_tracking_assets} UUVs · ${tr.field_density_per_1000km2.toFixed(1)}/1k km²)`,
-      "rgba(15, 23, 42, 0.90)",
-      "#99f6e4",
-      "rgba(45, 212, 191, 0.5)"
-    );
-
-    ctx.restore();
-  }
-
-  /* -------- Stationed / Dispatched Archetypes (MPA, Helo, USV, Crewed/SSK, Rocket) -------- */
-  function _renderStationedResponder(ctx, renderer, result, tr, tS, hasCue) {
-    const tl = result.timeline;
-    const W = result.inputs.corridor_width_km;
-    const rTrackPx = tr.r_track_eff_km * renderer.scale;
-
-    ctx.save();
-
-    // 1. Render behind-picket standby patrol line & automated lateral station markers
-    const isStandoff = tr.mode === "air_sonobuoy" || tr.mode === "rocket_sensor";
-    const visualLaunchY = isStandoff
-      ? Math.min(tr.launch_y_km, tr.y_prosecute_end_km + 12)
-      : tr.launch_y_km;
-
-    if (!isStandoff && tr.stations.length > 0) {
-      const yLine = tr.stations[0].y_km;
-      const pL = renderer.worldToScreen(0, yLine);
-      const pR = renderer.worldToScreen(W, yLine);
-      ctx.setLineDash([4, 6]);
-      ctx.strokeStyle = "rgba(165, 180, 252, 0.25)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(pL.x, pL.y);
-      ctx.lineTo(pR.x, pR.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    for (const stn of tr.stations) {
-      const sy = isStandoff ? visualLaunchY : stn.y_km;
-      const p = renderer.worldToScreen(stn.x_km, sy);
-
-      // Standby non-responding stations stay on patrol line
-      if (!stn.is_responder || !hasCue || tS < tr.t_cue_s) {
-        _drawTrackerMarker(ctx, p.x, p.y, tr.mode, stn.is_responder, false);
-        ctx.font = "500 9.5px JetBrains Mono, monospace";
-        ctx.fillStyle = stn.is_responder
-          ? "rgba(199, 210, 254, 0.9)"
-          : "rgba(148, 163, 184, 0.65)";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "top";
-        ctx.fillText(
-          isStandoff ? `${stn.id} (${tr.standby_offset_km.toFixed(0)} km)` : stn.id,
-          p.x,
-          p.y + 9
-        );
-      } else {
-        // Faint origin ghost where responding station launched from
-        ctx.strokeStyle = "rgba(165, 180, 252, 0.35)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-
-    // 2. Render intercept dashed vector from responder origin to handoff point
-    const pOrigin = renderer.worldToScreen(tr.launch_x_km, visualLaunchY);
-    const pHandoff = renderer.worldToScreen(tr.handoff_x_km, tr.handoff_y_km);
-    if (hasCue) {
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = tr.handoff_pass
-        ? "rgba(52, 211, 153, 0.55)"
-        : "rgba(251, 113, 133, 0.55)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(pOrigin.x, pOrigin.y);
-      ctx.lineTo(pHandoff.x, pHandoff.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // 3. Render deployed static/dipping bubbles (Sonobuoys, Rocket Splashes, Helo Dips)
-    if (hasCue && tr.relay_events.length > 0) {
-      for (const ev of tr.relay_events) {
-        // Rocket in-flight streak between t_launch and t_acquire
-        if (ev.kind === "rocket_splash" && tS >= ev.t_launch_s && tS < ev.t_acquire_s) {
-          const frac = clamp(
-            (tS - ev.t_launch_s) / Math.max(1e-3, ev.t_acquire_s - ev.t_launch_s),
-            0,
-            1
-          );
-          const rx = tr.launch_x_km + frac * (ev.x_km - tr.launch_x_km);
-          const ry = visualLaunchY + frac * (ev.y_km - visualLaunchY);
-          const pRkt = renderer.worldToScreen(rx, ry);
-
-          ctx.strokeStyle = "rgba(251, 146, 60, 0.9)";
-          ctx.lineWidth = 2.4;
-          ctx.beginPath();
-          ctx.moveTo(pOrigin.x, pOrigin.y);
-          ctx.lineTo(pRkt.x, pRkt.y);
-          ctx.stroke();
-
-          _drawTrackerMarker(ctx, pRkt.x, pRkt.y, "rocket_sensor", true, true);
-        }
-
-        // Deployed bubble once t >= t_acquire_s
-        if (tS >= ev.t_acquire_s && (tr.handoff_pass || ev.tier_index === 0)) {
-          const pEv = renderer.worldToScreen(ev.x_km, ev.y_km);
-          const isActiveNow = tS <= ev.t_release_s;
-
-          ctx.beginPath();
-          ctx.arc(pEv.x, pEv.y, rTrackPx, 0, Math.PI * 2);
-          if (ev.kind === "helo_dip") {
-            ctx.fillStyle = isActiveNow
-              ? "rgba(168, 85, 247, 0.18)"
-              : "rgba(168, 85, 247, 0.05)";
-            ctx.strokeStyle = isActiveNow
-              ? "rgba(192, 132, 252, 0.9)"
-              : "rgba(192, 132, 252, 0.28)";
-          } else if (ev.kind === "rocket_splash") {
-            ctx.fillStyle = isActiveNow
-              ? "rgba(251, 146, 60, 0.18)"
-              : "rgba(251, 146, 60, 0.05)";
-            ctx.strokeStyle = isActiveNow
-              ? "rgba(251, 146, 60, 0.92)"
-              : "rgba(251, 146, 60, 0.30)";
-          } else {
-            ctx.fillStyle = isActiveNow
-              ? "rgba(16, 185, 129, 0.16)"
-              : "rgba(16, 185, 129, 0.05)";
-            ctx.strokeStyle = isActiveNow
-              ? "rgba(52, 211, 153, 0.88)"
-              : "rgba(52, 211, 153, 0.28)";
-          }
-          ctx.lineWidth = isActiveNow ? 1.8 : 1.0;
-          ctx.fill();
-          ctx.stroke();
-
-          // Active dipping sonar ping ripple
-          if (ev.kind === "helo_dip" && isActiveNow) {
-            const ping = (renderer.animPhase * 1.2) % 1;
-            ctx.beginPath();
-            ctx.arc(pEv.x, pEv.y, rTrackPx * ping, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(216, 180, 254, ${(0.7 * (1 - ping)).toFixed(3)})`;
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-          }
-
-          ctx.fillStyle = isActiveNow ? "#f8fafc" : "rgba(148, 163, 184, 0.7)";
-          ctx.beginPath();
-          ctx.arc(pEv.x, pEv.y, 3.2, 0, Math.PI * 2);
-          ctx.fill();
-
-          if (isActiveNow) {
-            ctx.font = "600 9px JetBrains Mono, monospace";
-            ctx.fillStyle = "#e2e8f0";
-            ctx.textAlign = "right";
-            ctx.textBaseline = "middle";
-            ctx.fillText(ev.asset_id, pEv.x - 8, pEv.y);
-          }
-        }
-      }
-    }
-
-    // 4. Animated responding mobile asset (USV, Crewed/SSK, Helo, MPA)
-    if (hasCue && tS >= tr.t_cue_s && tr.mode !== "rocket_sensor") {
-      let tx = tr.launch_x_km;
-      let ty = visualLaunchY;
-      let activeBubble = false;
-      let statusLabel = "";
-
-      if (tS < tr.t_arrive_s) {
-        const frac = clamp((tS - tr.t_cue_s) / Math.max(1e-3, tr.t_arrive_s - tr.t_cue_s), 0, 1);
-        tx = tr.launch_x_km + frac * (tr.handoff_x_km - tr.launch_x_km);
-        ty = visualLaunchY + frac * (tr.handoff_y_km - visualLaunchY);
-        statusLabel = `TRANSITING (${tr.v_sprint_knots.toFixed(0)} kt)`;
-      } else if (tr.handoff_pass) {
-        const subY = tl.y_entry_km + tl.v_km_s * tS;
-        tx = tl.x_track_km;
-        ty = Math.min(tr.y_prosecute_end_km, subY);
-        activeBubble = tr.mode === "mobile_pacer";
-        statusLabel =
-          tr.mode === "mobile_pacer"
-            ? `PACING (${result.v_sub_knots.toFixed(1)} kt)`
-            : tr.mode === "helo_dipping"
-            ? "DIPPING TRACK"
-            : "SEEDING BUOYS";
-      } else {
-        // Failed intercept (too slow or arrived after t_exp)
-        tx = tr.handoff_x_km;
-        ty = tr.handoff_y_km;
-        statusLabel = tr.feasible ? "LATE ARRIVAL" : "OUTRUN (INFEASIBLE)";
-      }
-
-      const pTrk = renderer.worldToScreen(tx, ty);
-
-      // Moving sonar tracking bubble for mobile pacers (USV, Crewed/SSK)
-      if (activeBubble) {
-        ctx.beginPath();
-        ctx.arc(pTrk.x, pTrk.y, rTrackPx, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
-        ctx.fill();
-        ctx.strokeStyle = "rgba(52, 211, 153, 0.88)";
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-      }
-
-      _drawTrackerMarker(ctx, pTrk.x, pTrk.y, tr.mode, true, tr.handoff_pass && tS >= tr.t_arrive_s);
-
-      // Clean tracker status pill on the left side of the track (avoids submarine pill on the right)
-      const isGood = tr.handoff_pass || tS < tr.t_arrive_s;
-      renderer._drawPillLabel(
-        ctx,
-        pTrk.x - 86,
-        pTrk.y + (tr.mode === "mobile_pacer" && tS >= tr.t_arrive_s ? 14 : 0),
-        `${tr.responder_station_id || "TRACKER"} · ${statusLabel}`,
-        isGood ? "rgba(6, 78, 59, 0.92)" : "rgba(136, 19, 55, 0.92)",
-        isGood ? "#a7f3d0" : "#ffe4e6",
-        isGood ? "#34d399" : "#fb7185"
-      );
+      // Clickable hit target for every vehicle
+      renderer.registerHitTarget({
+        type: "tracker",
+        archetypeId: tr.archetype_id,
+        id: veh.id,
+        label: `${veh.label} · ${tr.archetype_name}`,
+        sublabel: `State: ${sample.state} · R_eff=${tr.r_track_eff_km.toFixed(1)} km`,
+        x: pVeh.x,
+        y: pVeh.y,
+        r: 18,
+        priority: 4,
+      });
     }
 
     ctx.restore();
   }
 
-  /* ---------------- AOU Ring & Handoff Marker [ASM-011, ASM-012] ---------------- */
   function _renderAouAndHandoff(ctx, renderer, result, tr, tS, hasCue) {
     if (!hasCue || tS < 0) return;
 
@@ -471,16 +447,13 @@
     const aouPx = aouKm * renderer.scale;
 
     ctx.save();
-
-    // Expanding or frozen AOU circle centered on initial t=0 cue datum
     ctx.beginPath();
     ctx.arc(pDatum.x, pDatum.y, aouPx, 0, Math.PI * 2);
 
     if (aouLocked) {
-      // Frozen reference ring once tracker takes handoff
       ctx.setLineDash([4, 5]);
-      ctx.strokeStyle = "rgba(52, 211, 153, 0.42)";
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.36)";
+      ctx.lineWidth = 1.1;
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
@@ -493,12 +466,11 @@
       ctx.strokeStyle = failedNow
         ? "rgba(251, 113, 133, 0.88)"
         : "rgba(251, 191, 36, 0.85)";
-      ctx.lineWidth = 1.7;
+      ctx.lineWidth = 1.6;
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Inline AOU radius label on the northern rim of the expanding circle
-      renderer._drawPillLabel(
+      renderer.drawPillCentered(
         ctx,
         pDatum.x,
         pDatum.y - aouPx - 12,
@@ -511,40 +483,40 @@
       );
     }
 
-    // Handoff point callout marker when PASS & reached (or previewed on track)
+    // Handoff acquisition diamond marker
     if (tr.handoff_pass && tS >= tr.t_handoff_s) {
       const pH = renderer.worldToScreen(tr.handoff_x_km, tr.handoff_y_km);
-      renderer._drawDiamond(ctx, pH.x, pH.y, 5.5, "#10b981", "#052e16");
-      ctx.font = "600 9.5px JetBrains Mono, monospace";
-      ctx.fillStyle = "#6ee7b7";
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText(
+      renderer._drawDiamond(ctx, pH.x, pH.y, 5, "#10b981", "#052e16");
+      renderer.drawPillOffset(
+        ctx,
+        pH.x,
+        pH.y,
+        "right",
+        14,
         `✓ HANDOFF (r_AOU ${tr.r_aou_at_handoff_km.toFixed(1)} km)`,
-        pH.x + 10,
-        pH.y
+        "rgba(6, 78, 59, 0.88)",
+        "#6ee7b7",
+        "rgba(16, 185, 129, 0.65)",
+        false
       );
     }
 
     ctx.restore();
   }
 
-  function _drawTrackerMarker(ctx, cx, cy, mode, isResponder, isLocked) {
+  function _drawVehicleIcon(ctx, cx, cy, kind, fill, highlighted) {
     ctx.save();
     ctx.translate(cx, cy);
-    const fill = isLocked
-      ? "#34d399"
-      : isResponder
-      ? "#818cf8"
-      : "#64748b";
-    const stroke = "#061221";
+    if (highlighted) {
+      ctx.shadowColor = fill;
+      ctx.shadowBlur = 11;
+    }
 
     ctx.fillStyle = fill;
-    ctx.strokeStyle = stroke;
+    ctx.strokeStyle = "#061221";
     ctx.lineWidth = 1.4;
 
-    if (mode === "air_sonobuoy") {
-      // Swept-wing MPA chevron
+    if (kind === "mpa") {
       ctx.beginPath();
       ctx.moveTo(0, -8);
       ctx.lineTo(8, 5);
@@ -553,23 +525,21 @@
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-    } else if (mode === "helo_dipping") {
-      // Rotor cross + fuselage dot
+    } else if (kind === "helo") {
+      // Crisp highlighted rotor cross + fuselage dot
       ctx.strokeStyle = fill;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = highlighted ? 2.4 : 1.7;
       ctx.beginPath();
-      ctx.moveTo(-7, -7);
-      ctx.lineTo(7, 7);
-      ctx.moveTo(7, -7);
-      ctx.lineTo(-7, 7);
+      ctx.moveTo(-7.5, -7.5);
+      ctx.lineTo(7.5, 7.5);
+      ctx.moveTo(7.5, -7.5);
+      ctx.lineTo(-7.5, 7.5);
       ctx.stroke();
-      ctx.fillStyle = "#f8fafc";
+      ctx.fillStyle = highlighted ? "#ffffff" : "#cbd5e1";
       ctx.beginPath();
-      ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+      ctx.arc(0, 0, highlighted ? 4 : 3, 0, Math.PI * 2);
       ctx.fill();
-    } else if (mode === "rocket_sensor") {
-      // Rocket dart icon
-      ctx.fillStyle = "#fb923c";
+    } else if (kind === "rocket") {
       ctx.beginPath();
       ctx.moveTo(0, -9);
       ctx.lineTo(4.5, 4);
@@ -578,13 +548,18 @@
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    } else if (kind === "uuv") {
+      ctx.beginPath();
+      ctx.arc(0, 0, highlighted ? 5.5 : 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     } else {
-      // Surface / USV / SSK hexagonal capability pin
+      // USV / Crewed Surface / SSK hexagonal capability marker
       ctx.beginPath();
       for (let i = 0; i < 6; i++) {
         const ang = (Math.PI / 3) * i - Math.PI / 6;
-        const x = Math.cos(ang) * 6.5;
-        const y = Math.sin(ang) * 6.5;
+        const x = Math.cos(ang) * (highlighted ? 7 : 6);
+        const y = Math.sin(ang) * (highlighted ? 7 : 6);
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
