@@ -45,3 +45,21 @@ All notable stage updates, architectural changes, and assumption register revisi
   - `ASM-018` (Added): Trajectory-aware UUV field tapering using lateral intercept lead time.
   - `ASM-019` (Added): Removal of manual `D_prosecute`; true prosecution depth deferred to Stage 2+ engagement/destroy modeling.
   - `ASM-020` (Added → `Deferred (Stage 2+)`): MPA ladder-track range overhead for sonobuoy seeding reserved for Stage 2+ vehicle range characterization.
+
+## Stage 1b.v2 & Phase 1c - Even Field Re-Spacing, Deterministic Effectors, Derived Engagement Band & Loitering Munitions
+- **Summary:** Completed Stage 1b.v2 (even gap re-spacing for tapered UUV fields + recovery states) and implemented Phase 1c deterministic effectors (`Torpedo`, `Depth Charge / ASW Munition`, `Stand-Off / Weapon-Intercept`, `Loitering Underwater Munitions Field`) with dynamically derived engagement depth bands anchored at `y_handoff`, stochastic-ready `P_eff` & expected-shot hooks, single-use `EXPENDED` state, and even peer re-spacing over `t_recover`.
+- **Added / Updated:**
+  - `backend/effector_model.py`: Pure Python Phase 1c calculation engine computing effector feasibility, derived engagement depth bands (`y_handoff → y_neutralized`), deterministic `NEUTRALIZED` outcomes with stochastic-ready `P_eff` / `1/P_eff` / `N_90` hooks, AOU basket derating, and tapered loitering munition fields with `EXPENDED` and even peer `RECOVERING` re-spacing (`platform_group_id` co-location hook).
+  - `backend/tracking_model.py` & `backend/assumptions.py`: Upgraded tapered UUV relay field peers to animated `uuv_peer` vehicles executing even gap re-spacing over `t_recover` (`S_respaced = W / max(1, N_cols - 1)`), added `EFFECTOR_ARCHETYPES` and `t_recover_min`, and kept cost/endurance/Wave-2/static-mines deferred.
+  - `backend/api.py`: Extended `/api/config` and `/api/evaluate` with Phase 1c effector inputs and outputs (`stage: "1c"`).
+  - `frontend/phase1c_overlay.js`: Dedicated Phase 1c canvas layer rendering the derived engagement depth band, delivery origin & `R_launch` arc, weapon vectors & `R_reach` rings, `✦ NEUTRALIZED` markers, tapered loitering munitions, `EXPENDED` X-markers, and `RE-SPACING (RECOVERING)` peer trails.
+  - `frontend/stage1b_overlay.js`, `frontend/canvas_renderer.js`, `frontend/timeline.js`, `frontend/index.html`, `frontend/styles.css`, `frontend/app.js`: Added animated UUV peer re-spacing, Phase 1c effector dropdown accordions inside `Capabilities`, `t_recover` slider inside `Setup`, Phase 1c engagement & `P_eff` telemetry inside `Outputs` (zero cost), `✦ Neut.` timeline marker, and desaturated `YASEN-M · NEUTRALIZED` state.
+  - `tests/test_effector_model.py` & `tests/test_api.py`: Added comprehensive tests verifying derived engagement band math, out-of-envelope failure, AOU basket derating, loitering field tapering + `EXPENDED` + even peer re-spacing, and UUV even re-spacing (22 tests passing).
+- **Assumptions Added/Updated:**
+  - `ASM-021` (Added): Even peer gap re-spacing (`S_respaced = W / max(1, N_cols - 1)`) over `t_recover` (default `10 min`) for UUV and loitering fields.
+  - `ASM-022` (Added): Deterministic engagement playback with stochastic-ready `P_eff` / `1/P_eff` / `N_90` outcome hooks.
+  - `ASM-023` (Added): Unified `NEUTRALIZED` outcome collapsing structural kill, UNDEX mission-kill, and forced abort.
+  - `ASM-024` (Added): Derived engagement depth band anchored dynamically at tracking handoff `y_handoff` with depth `v_sub · (t_neutralized - t_handoff)`.
+  - `ASM-025` (Added): Delivered effector presets (`Torpedo`, `Depth Charge / ASW`, `Stand-Off / Intercept`), hull-decoupled `delivery_offset_km`, launch envelope gate, and AOU basket derating.
+  - `ASM-026` (Added): Loitering underwater munitions field (no static mines) with tapered density, single-use `EXPENDED`, even peer re-spacing, and `platform_group_id` co-location hook.
+  - `ASM-027` (Added): Explicit Stage 2+ deferrals (Wave-2 subs, static mines, drift, endurance, Moneyball costing, platform co-location bundles, map tiles, Monte Carlo, evolutionary algorithms, autonomous sub speed switching).

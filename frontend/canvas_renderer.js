@@ -53,6 +53,7 @@
         { id: "worst_case_chord", visible: true, render: (ctx) => this._renderWorstCaseChord(ctx) },
         { id: "sensor_nodes", visible: true, render: (ctx) => this._renderSensorNodes(ctx) },
         { id: "stage1b_tracking_overlay", visible: true, render: () => {} },
+        { id: "phase1c_effector_overlay", visible: true, render: () => {} },
         { id: "submarine_track", visible: true, render: (ctx) => this._renderSubmarineTrack(ctx) },
       ];
 
@@ -110,16 +111,17 @@
       let minY = Math.min(0, tl.y_start_km);
       let maxY = Math.max(D, tl.y_end_km);
 
-      const tr = result.tracking;
-      if (tr) {
-        for (const v of tr.vehicles || []) {
+      const allSources = [result.tracking, result.effector];
+      for (const src of allSources) {
+        if (!src) continue;
+        for (const v of src.vehicles || []) {
           for (const wp of v.waypoints || []) {
-            halfX = Math.max(halfX, Math.abs(wp.x_km) + Math.max(8, v.r_bubble_km * 0.6));
+            halfX = Math.max(halfX, Math.abs(wp.x_km) + Math.max(8, (v.r_bubble_km || 0) * 0.6));
             maxY = Math.max(maxY, wp.y_km + 6);
             minY = Math.min(minY, wp.y_km - 6);
           }
         }
-        for (const fn of tr.field_nodes || []) {
+        for (const fn of src.field_nodes || []) {
           halfX = Math.max(halfX, Math.abs(fn.x_km) + 6);
           maxY = Math.max(maxY, fn.y_km + 6);
         }
@@ -678,20 +680,30 @@
       const subY = this.subState.y_km;
       const detected = this.subState.detected;
       const tr = this.result.tracking || null;
+      const eff = this.result.effector || null;
+      const neutralized = Boolean(
+        eff &&
+          eff.outcome &&
+          eff.outcome.engaged &&
+          eff.engagement_band &&
+          this.subState.t_s >= eff.engagement_band.t_neutralized_s
+      );
+      const effectiveSubY = neutralized ? eff.engagement_band.y_end_km : subY;
       const trackerLocked = Boolean(
-        tr &&
+        !neutralized &&
+          tr &&
           tr.handoff_pass &&
           this.subState.t_s >= tr.t_handoff_s &&
-          subY <= tr.y_horizon_end_km + 0.5
+          effectiveSubY <= tr.y_horizon_end_km + 0.5
       );
 
-      const pSub = this.worldToScreen(subX, subY);
+      const pSub = this.worldToScreen(subX, effectiveSubY);
 
       ctx.save();
 
-      // 6a. Full transparent travel path from t_start up to subY (desaturated outside active detection)
+      // 6a. Full transparent travel path from t_start up to effectiveSubY (desaturated outside active detection)
       const pStart = this.worldToScreen(subX, tl.y_start_km);
-      if (subY > tl.y_start_km) {
+      if (effectiveSubY > tl.y_start_km) {
         // Base historical travel ribbon (transparent)
         ctx.strokeStyle = "rgba(148, 184, 218, 0.24)";
         ctx.lineWidth = 4;
@@ -702,14 +714,14 @@
         ctx.stroke();
 
         // Highlight active barrier-detected chord portion already traversed
-        if (this.result.delta_x_min_km > 0 && subY > tl.y_entry_km) {
-          const detEndY = Math.min(subY, tl.y_exit_km);
+        if (this.result.delta_x_min_km > 0 && effectiveSubY > tl.y_entry_km) {
+          const detEndY = Math.min(effectiveSubY, tl.y_exit_km);
           if (detEndY > tl.y_entry_km) {
             const pA = this.worldToScreen(subX, tl.y_entry_km);
             const pB = this.worldToScreen(subX, detEndY);
-            ctx.strokeStyle = detected
+            ctx.strokeStyle = detected && !neutralized
               ? "rgba(255, 107, 107, 0.52)"
-              : "rgba(148, 163, 184, 0.34)"; // Desaturates after exiting barrier
+              : "rgba(148, 163, 184, 0.34)"; // Desaturates after exiting barrier or neutralization
             ctx.lineWidth = 4.5;
             ctx.beginPath();
             ctx.moveTo(pA.x, pA.y);
@@ -720,10 +732,10 @@
       }
 
       // 6b. Active acoustic bearing lines from P-01 / P-02 while inside R_eff
-      if (detected) {
+      if (detected && !neutralized) {
         const rEff = this.result.r_eff_km;
         for (const node of this.result.nodes) {
-          const distKm = Math.hypot(node.x_km - subX, node.y_km - subY);
+          const distKm = Math.hypot(node.x_km - subX, node.y_km - effectiveSubY);
           if (distKm <= rEff + 1e-4) {
             const pNode = this.worldToScreen(node.x_km, node.y_km);
             ctx.save();
@@ -755,8 +767,15 @@
         ctx.stroke();
       }
 
-      // 6c. Crisp top-down Yasen-M silhouette
-      this._drawYasenMIcon(ctx, pSub.x, pSub.y, detected, trackerLocked, this.subState.status);
+      // 6c. Crisp top-down Yasen-M silhouette (desaturated when neutralized)
+      this._drawYasenMIcon(
+        ctx,
+        pSub.x,
+        pSub.y,
+        detected && !neutralized,
+        trackerLocked,
+        neutralized ? "CONTACT_LOST" : this.subState.status
+      );
 
       // 6d. Strictly offset nameplate (left edge >= 24px right of submarine center — NEVER covers icon!)
       const statusTextMap = {
@@ -765,18 +784,24 @@
         CONTACT_LOST: "YASEN-M · CONTACT LOST",
         BYPASSED: "YASEN-M · BYPASSED (GAP)",
       };
-      const tagText = trackerLocked
+      const tagText = neutralized
+        ? "YASEN-M · NEUTRALIZED"
+        : trackerLocked
         ? "YASEN-M · TRACKER LOCKED"
         : statusTextMap[this.subState.status] || "YASEN-M";
-      const bg = trackerLocked
+      const bg = neutralized
+        ? "rgba(67, 20, 7, 0.90)"
+        : trackerLocked
         ? "rgba(6, 78, 59, 0.92)"
         : detected
         ? "rgba(136, 19, 55, 0.92)"
         : this.subState.status === "BYPASSED"
         ? "rgba(127, 29, 29, 0.88)"
         : "rgba(15, 23, 42, 0.88)";
-      const fg = trackerLocked ? "#a7f3d0" : detected ? "#ffe4e6" : "#cbd5e1";
-      const border = trackerLocked
+      const fg = neutralized ? "#fed7aa" : trackerLocked ? "#a7f3d0" : detected ? "#ffe4e6" : "#cbd5e1";
+      const border = neutralized
+        ? "#fb923c"
+        : trackerLocked
         ? "#34d399"
         : detected
         ? "#ff5c5c"

@@ -64,7 +64,7 @@ class TestBarrierAPI(unittest.TestCase):
     def test_health_endpoint(self) -> None:
         status, body = _asgi_request("GET", "/api/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body), {"status": "ok", "stage": "1b"})
+        self.assertEqual(json.loads(body), {"status": "ok", "stage": "1c"})
 
     def test_config_endpoint_returns_schema_and_initial_result(self) -> None:
         status, body = _asgi_request("GET", "/api/config")
@@ -73,7 +73,10 @@ class TestBarrierAPI(unittest.TestCase):
         self.assertIn("schema", data)
         self.assertIn("initial_result", data)
         self.assertEqual(len(data["schema"]["archetypes"]), 6)
+        self.assertEqual(len(data["schema"]["effectors"]), 4)
         self.assertEqual(data["initial_result"]["simulated_picket_nodes"], 2)
+        self.assertIn("effector", data["initial_result"])
+        self.assertEqual(data["initial_result"]["effector"]["outcome"]["status"], "NEUTRALIZED")
         self.assertNotIn("total_barrier_cost_usd", data["initial_result"])
         self.assertNotIn("tracking_cost_usd", data["initial_result"]["tracking"])
 
@@ -88,6 +91,7 @@ class TestBarrierAPI(unittest.TestCase):
         gap_data = json.loads(body)
         self.assertTrue(gap_data["has_coverage_gap"])
         self.assertFalse(gap_data["tracking"]["handoff_pass"])
+        self.assertFalse(gap_data["effector"]["outcome"]["engaged"])
 
         # Spacing floor clamping
         status, body = _asgi_request(
@@ -100,7 +104,7 @@ class TestBarrierAPI(unittest.TestCase):
         self.assertTrue(clamp_data["min_spacing_clamped"])
         self.assertAlmostEqual(clamp_data["d_km"], 6.75, places=4)
 
-        # Sprint + UUV tapered field
+        # Sprint + UUV tapered field + Loitering munition field
         status, body = _asgi_request(
             "POST",
             "/api/evaluate",
@@ -108,6 +112,7 @@ class TestBarrierAPI(unittest.TestCase):
                 "sub_speed_mode": "sprint",
                 "v_sprint_sub_knots": 25.0,
                 "tracker_archetype": "uuv_relay_field",
+                "effector_archetype": "loitering_munition",
             },
         )
         self.assertEqual(status, 200)
@@ -115,8 +120,11 @@ class TestBarrierAPI(unittest.TestCase):
         self.assertEqual(sprint_data["sub_speed_mode"], "sprint")
         self.assertTrue(sprint_data["tracking"]["feasible"])
         self.assertFalse(sprint_data["tracking"]["archetype_feasibility"]["usv"]["feasible"])
-        tier_counts = sprint_data["tracking"]["uuv_tier_counts"]
-        self.assertGreater(tier_counts[0], tier_counts[-1])
+        self.assertEqual(sprint_data["effector"]["outcome"]["status"], "NEUTRALIZED")
+        self.assertGreater(
+            sprint_data["effector"]["loiter_tier_counts"][0],
+            sprint_data["effector"]["loiter_tier_counts"][-1],
+        )
 
     def test_root_serves_html(self) -> None:
         status, body = _asgi_request("GET", "/")

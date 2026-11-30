@@ -226,7 +226,8 @@
       if (!sample) continue;
 
       const isDisengaged = sample.state === "DISENGAGED";
-      const isStandby = sample.state === "STANDBY";
+      const isStandby = sample.state === "STANDBY" || sample.state === "READY";
+      const isRecovering = sample.state === "RECOVERING";
       const isCommSurface = sample.state === "COMM_SURFACE";
       const isDipping = sample.state === "DIPPING";
       const isEngaged = sample.state === "ENGAGED" || isDipping;
@@ -234,6 +235,72 @@
 
       // Rockets only draw once launched
       if (veh.kind === "rocket" && isStandby) continue;
+
+      // Animated UUV peer units executing even gap re-spacing [ASM-021]
+      if (veh.kind === "uuv_peer") {
+        const pPeer = renderer.worldToScreen(sample.x_km, sample.y_km);
+        const rPx = veh.r_bubble_km * renderer.scale;
+        if (sample.trail.length >= 2) {
+          const moved = Math.abs(sample.x_km - sample.trail[0].x_km) > 0.1;
+          if (moved) {
+            ctx.save();
+            ctx.setLineDash([3, 3]);
+            ctx.strokeStyle = isRecovering
+              ? "rgba(56, 189, 248, 0.58)"
+              : "rgba(94, 234, 212, 0.25)";
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            for (let i = 0; i < sample.trail.length; i++) {
+              const pt = renderer.worldToScreen(sample.trail[i].x_km, sample.trail[i].y_km);
+              if (i === 0) ctx.moveTo(pt.x, pt.y);
+              else ctx.lineTo(pt.x, pt.y);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+        if (rPx >= 4) {
+          ctx.beginPath();
+          ctx.arc(pPeer.x, pPeer.y, rPx, 0, Math.PI * 2);
+          ctx.fillStyle = isRecovering ? "rgba(56, 189, 248, 0.06)" : "rgba(45, 212, 191, 0.025)";
+          ctx.fill();
+          ctx.strokeStyle = isRecovering ? "rgba(56, 189, 248, 0.45)" : "rgba(45, 212, 191, 0.14)";
+          ctx.lineWidth = isRecovering ? 1.1 : 0.8;
+          ctx.stroke();
+        }
+        ctx.fillStyle = isRecovering ? "#38bdf8" : "rgba(94, 234, 212, 0.50)";
+        ctx.beginPath();
+        ctx.arc(pPeer.x, pPeer.y, isRecovering ? 3.6 : 2.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (isRecovering && veh.id.endsWith("R1")) {
+          renderer.drawPillOffset(
+            ctx,
+            pPeer.x,
+            pPeer.y,
+            "right",
+            14,
+            "RE-SPACING",
+            "rgba(12, 74, 110, 0.88)",
+            "#bae6fd",
+            "#38bdf8",
+            true
+          );
+        }
+
+        renderer.registerHitTarget({
+          type: "tracker",
+          archetypeId: tr.archetype_id,
+          id: veh.id,
+          label: `UUV Peer ${veh.label}`,
+          sublabel: `State: ${sample.state} · Even Re-Spacing [ASM-021]`,
+          x: pPeer.x,
+          y: pPeer.y,
+          r: 12,
+          priority: 1,
+        });
+        continue;
+      }
 
       const basePal = PALETTES[veh.color_slot % PALETTES.length];
       const pal = isDisengaged ? DESAT : basePal;

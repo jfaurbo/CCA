@@ -1,8 +1,8 @@
-"""Stage 1b behind-picket tracking distribution, feasibility, AOU, and handoff engine.
+"""Stage 1b.v2 behind-picket tracking distribution, feasibility, AOU, handoff, and UUV even re-spacing.
 
 Pure Python calculation module cleanly separated from HTTP/web transport.
 - Cost models deferred to Stage 2+ [ASM-007, ASM-016].
-- Range, endurance, fuel/battery, weapons, and engagement depth deferred to Stage 2+ [ASM-008, ASM-019].
+- Range, endurance, fuel/battery, and Wave-2 subs deferred to Stage 2+ [ASM-008, ASM-027].
 - MPA ladder-track range overhead noted for Stage 2+ [ASM-020].
 """
 
@@ -16,6 +16,7 @@ from backend.assumptions import (
     ACTIVE_SONAR_SPRINT_FACTOR,
     DEFAULT_R0_AOU_KM,
     DEFAULT_T_CUE_MIN,
+    DEFAULT_T_RECOVER_MIN,
     DEFAULT_TRACKER_ARCHETYPE_ID,
     HANDOFF_TARGET_MARGIN_S,
     HELO_DIP_CYCLE_S,
@@ -24,7 +25,6 @@ from backend.assumptions import (
     OVERLAP_SPACING_FACTOR,
     STATIC_SENSOR_MIN_DWELL_S,
     TRACKER_ARCHETYPES,
-    UUV_COMM_SURFACE_S,
     UUV_MIN_LEG_DWELL_S,
 )
 from backend.barrier_model import BarrierResult, ModelWarning
@@ -32,11 +32,12 @@ from backend.barrier_model import BarrierResult, ModelWarning
 
 @dataclass(frozen=True)
 class TrackingInput:
-    """Stage 1b behind-picket tracking inputs (shared cue params + active archetype overrides)."""
+    """Stage 1b.v2 behind-picket tracking inputs (shared cue/recovery params + active archetype)."""
 
     archetype_id: str = DEFAULT_TRACKER_ARCHETYPE_ID
     r0_aou_km: float = DEFAULT_R0_AOU_KM.value  # [ASM-011]
     t_cue_min: float = DEFAULT_T_CUE_MIN.value  # [ASM-012]
+    t_recover_min: float = DEFAULT_T_RECOVER_MIN.value  # [ASM-021]
     # Optional per-archetype overrides (None => preset default)
     v_sprint_knots: float | None = None
     v_track_knots: float | None = None
@@ -68,25 +69,26 @@ class Waypoint:
     t_s: float
     x_km: float
     y_km: float
-    state: str  # "STANDBY" | "TRANSITING" | "ENGAGED" | "DIPPING" | "COMM_SURFACE" | "DISENGAGED"
+    # States: "READY" | "STANDBY" | "TRANSITING" | "ENGAGED" | "DIPPING" | "COMM_SURFACE" | "RECOVERING" | "EXPENDED" | "DISENGAGED"
+    state: str
     bubble_active: bool = False
 
 
 @dataclass(frozen=True)
 class AnimatedVehicle:
-    """Self-contained kinematic track for an individual behind-picket vehicle."""
+    """Self-contained kinematic track for an individual behind-picket vehicle or field peer."""
 
     id: str
     label: str
-    kind: str  # "usv" | "crewed_ssk" | "helo" | "mpa" | "rocket" | "uuv"
-    color_slot: int  # 0 or 1 to visually distinguish HELO-A vs HELO-B
+    kind: str  # "usv" | "crewed_ssk" | "helo" | "mpa" | "rocket" | "uuv" | "uuv_peer"
+    color_slot: int
     r_bubble_km: float
     waypoints: list[Waypoint]
 
 
 @dataclass(frozen=True)
 class FieldNode:
-    """Background behind-picket station or tapered UUV field node for spatial context."""
+    """Static background standby context marker."""
 
     id: str
     x_km: float
@@ -113,13 +115,14 @@ class SensorDropEvent:
 
 @dataclass(frozen=True)
 class TrackingResult:
-    """Complete Stage 1b feasibility, calculated behind-picket sizing, AOU, and handoff result."""
+    """Complete Stage 1b.v2 feasibility, calculated behind-picket sizing, AOU, handoff & re-spacing."""
 
     archetype_id: str
     archetype_name: str
     mode: str
     sensor_type: str
     speculative: bool
+    platform_group_id: str  # [ASM-026] Co-location hook for future bundling
     assumption_id: str
     stage2_note: str | None
     # Active resolved parameters
@@ -127,6 +130,7 @@ class TrackingResult:
     y_horizon_end_km: float
     r0_aou_km: float
     t_cue_s: float
+    t_recover_s: float
     v_sprint_knots: float
     v_track_knots: float
     r_track_nom_km: float
@@ -147,12 +151,14 @@ class TrackingResult:
     handoff_y_km: float
     r_aou_at_handoff_km: float
     r_aou_at_exit_km: float
-    # Calculated behind-picket sizing [ASM-017, ASM-018]
+    # Calculated behind-picket sizing [ASM-017, ASM-018, ASM-021]
     optimal_lateral_spacing_km: float
     calculated_behind_stations: int
     calculated_total_assets: int
     calculated_sizing_summary: str
-    uuv_tier_counts: list[int]  # Tapered front-to-back UUV counts across W [ASM-018]
+    uuv_tier_counts: list[int]
+    uuv_initial_spacing_km: float | None
+    uuv_respaced_spacing_km: float | None
     uuv_leg_dwell_min: float | None
     uuv_comm_surface_min: float | None
     expendable_rounds_or_buoys: int
@@ -244,7 +250,6 @@ def evaluate_archetype_feasibility(
             reason = f"Infeasible at {v_sub_knots:.1f} kt: v_track {v_track_kt:.1f} kt < v_sub"
 
     elif mode == "helo_dipping":
-        # 2-helo alternating leapfrog sustain speed [ASM-010, ASM-013]
         hop_km = OVERLAP_SPACING_FACTOR * r_track_eff_km
         t_cycle_s = HELO_DIP_CYCLE_S + (hop_km / max(v_sprint_km_s, 1e-6))
         v_sustain_km_s = HELO_PAIR_SIZE * (hop_km / t_cycle_s)
@@ -261,7 +266,6 @@ def evaluate_archetype_feasibility(
             )
 
     elif mode == "uuv_relay_field":
-        # Tapered relay field needs no slow-UUV overtake, only min leg dwell [ASM-010, ASM-014]
         leg_chord_km = OVERLAP_SPACING_FACTOR * r_track_eff_km
         t_dwell_s = leg_chord_km / max(v_sub_km_s, 1e-9)
         max_v_kt = (leg_chord_km / (UUV_MIN_LEG_DWELL_S / 3600.0)) / KNOTS_TO_KMH
@@ -340,11 +344,17 @@ def compute_aou_radius_km(r0_aou_km: float, v_sub_km_s: float, t_s: float) -> fl
     return r0_aou_km + (v_sub_km_s * t_s)
 
 
+def compute_even_respace_spacing_km(corridor_width_km: float, original_count: int) -> float:
+    """Evenly re-space remaining active units across corridor W after 1 unit departs/expends [ASM-021]."""
+    remaining = max(1, original_count - 1)
+    return corridor_width_km / remaining
+
+
 def evaluate_tracking(
     barrier: BarrierResult,
     tracking_input: TrackingInput,
 ) -> TrackingResult:
-    """Evaluate Stage 1b feasibility, calculated behind-picket sizing, AOU, and animated tracks."""
+    """Evaluate Stage 1b.v2 feasibility, behind-picket sizing, AOU, handoff, and UUV re-spacing."""
     arch_id = tracking_input.archetype_id
     if arch_id not in TRACKER_ARCHETYPES:
         raise ValueError(f"Unknown tracker archetype: {arch_id}")
@@ -352,6 +362,8 @@ def evaluate_tracking(
         raise ValueError("r0_aou_km must be non-negative.")
     if tracking_input.t_cue_min < 0.0:
         raise ValueError("t_cue_min must be non-negative.")
+    if tracking_input.t_recover_min <= 0.0:
+        raise ValueError("t_recover_min must be strictly positive.")
 
     spec = TRACKER_ARCHETYPES[arch_id]
     params = _resolve_archetype_params(arch_id, tracking_input)
@@ -367,13 +379,13 @@ def evaluate_tracking(
     w_corridor_km = barrier.inputs.corridor_width_km
     y_picket_km = barrier.timeline.y_picket_km
     y_entry_km = barrier.timeline.y_entry_km
-    y_exit_km = barrier.timeline.y_exit_km
     y_horizon_end_km = barrier.timeline.y_end_km
     x_track_km = barrier.timeline.x_track_km
     t_start_s = barrier.timeline.t_start_s
     t_exp_s = barrier.timeline.t_exp_s
     t_end_s = barrier.timeline.t_end_s
     t_cue_s = tracking_input.t_cue_min * 60.0
+    t_recover_s = tracking_input.t_recover_min * 60.0  # [ASM-021]
 
     # 1. Dynamic feasibility across ALL 6 archetypes [ASM-010]
     all_feasibility: dict[str, ArchetypeFeasibility] = {}
@@ -420,6 +432,8 @@ def evaluate_tracking(
     field_nodes: list[FieldNode] = []
     sensor_drops: list[SensorDropEvent] = []
     uuv_tier_counts: list[int] = []
+    uuv_initial_spacing_km: float | None = None
+    uuv_respaced_spacing_km: float | None = None
     uuv_leg_dwell_min: float | None = None
     uuv_comm_surface_min: float | None = None
     expendable_count = 0
@@ -437,49 +451,53 @@ def evaluate_tracking(
     handoff_y_km = y_entry_km
 
     if mode == "uuv_relay_field":
-        # [ASM-014, ASM-018] Trajectory-aware tapered UUV relay field behind picket
+        # [ASM-014, ASM-018, ASM-021] Tapered UUV relay field with even gap re-spacing
         y_field_top = y_picket_km + standby_offset_km
         field_depth_km = max(1.0, y_horizon_end_km - y_field_top)
         dy_step = max(2.0, OVERLAP_SPACING_FACTOR * r_track_eff_km)
         n_rows = max(1, int(math.ceil(field_depth_km / dy_step)))
         dy_cell = field_depth_km / n_rows
 
-        v_uuv_km_s = v_sprint_km_s  # Local maneuver speed (no overtake)
-        uuv_comm_surface_min = UUV_COMM_SURFACE_S / 60.0
+        v_uuv_km_s = v_sprint_km_s
+        uuv_comm_surface_min = t_recover_s / 60.0
         uuv_leg_dwell_min = ((2.0 * r_track_eff_km) / max(v_sub_km_s, 1e-9)) / 60.0
 
-        # Canonical visible lateral half-width around the 2-sensor picket cell
         vis_half_w = max(barrier.d_km * 1.25, barrier.r_eff_km * 2.1, 28.0)
 
         for r in range(n_rows):
             y_r = y_field_top + (r + 0.5) * dy_cell
             delta_y_r = max(0.0, y_r - y_picket_km)
 
-            # [ASM-018] Deeper tiers have longer lead time to maneuver laterally onto the sub's line
+            # [ASM-018] Trajectory-aware effective capture half-width
             r_capture_r = r_track_eff_km + delta_y_r * (v_uuv_km_s / max(v_sub_km_s, 1e-9))
             s_lat_r = max(1.0, OVERLAP_SPACING_FACTOR * r_capture_r)
             n_cols_r = max(1, int(math.ceil(w_corridor_km / s_lat_r)))
             uuv_tier_counts.append(n_cols_r)
 
-            # Active intercepting UUV for tier r starts at a realistic lateral offset and glides onto x=0
+            s_init_r = w_corridor_km / n_cols_r
+            s_respaced_r = compute_even_respace_spacing_km(w_corridor_km, n_cols_r)  # [ASM-021]
+            if r == 0:
+                uuv_initial_spacing_km = s_init_r
+                uuv_respaced_spacing_km = s_respaced_r
+
             max_shift_km = max(0.0, delta_y_r * (v_uuv_km_s / max(v_sub_km_s, 1e-9)) * 0.72)
             start_offset_km = 0.0 if r == 0 else min(0.45 * s_lat_r, max_shift_km)
             x_start_r = ((-1.0) ** r) * start_offset_km
 
             t_acq = (y_r - r_track_eff_km - y_entry_km) / v_sub_km_s
             t_rel = (y_r + r_track_eff_km - y_entry_km) / v_sub_km_s
-            t_surf_end = t_rel + UUV_COMM_SURFACE_S
+            t_surf_end = t_rel + t_recover_s  # [ASM-014, ASM-021]
 
             glide_s = abs(x_start_r) / max(v_uuv_km_s, 1e-6)
             t_move_start = max(t_cue_s, min(t_acq - glide_s, t_acq)) if r > 0 else t_cue_s
             t_move_end = min(t_acq, t_move_start + glide_s) if r > 0 else t_acq
 
             uuv_wps = [
-                Waypoint(t_s=t_start_s, x_km=x_start_r, y_km=y_r, state="STANDBY", bubble_active=False),
+                Waypoint(t_s=t_start_s, x_km=x_start_r, y_km=y_r, state="READY", bubble_active=False),
             ]
             if abs(x_start_r) > 0.2 and t_move_end > t_move_start:
                 uuv_wps.append(
-                    Waypoint(t_s=t_move_start, x_km=x_start_r, y_km=y_r, state="STANDBY", bubble_active=False)
+                    Waypoint(t_s=t_move_start, x_km=x_start_r, y_km=y_r, state="READY", bubble_active=False)
                 )
                 uuv_wps.append(
                     Waypoint(t_s=t_move_end, x_km=x_track_km, y_km=y_r, state="TRANSITING", bubble_active=False)
@@ -508,41 +526,44 @@ def evaluate_tracking(
                 )
             )
 
-            # Visual neighbor UUVs in tier r showing front-to-back density taper
+            # [ASM-021] Even gap re-spacing across remaining active peer UUVs in tier r
+            # When UUV-T{r+1} peels off or surfaces for comms (at t_depart), neighbors shift evenly inward!
+            t_depart = t_move_start if abs(x_start_r) > 0.2 else t_rel
             k_side = 1
-            while True:
-                x_pos = x_start_r + k_side * s_lat_r
-                x_neg = x_start_r - k_side * s_lat_r
+            while k_side <= 3:
+                x0_pos = x_start_r + k_side * s_lat_r
+                x0_neg = x_start_r - k_side * s_lat_r
+                # Even re-spaced target positions around vacated cell: ±(k - 0.5) * s_respaced_local
+                s_local_respaced = s_lat_r * (s_respaced_r / max(s_init_r, 1e-6))
+                x1_pos = x_start_r + (k_side - 0.5) * s_local_respaced
+                x1_neg = x_start_r - (k_side - 0.5) * s_local_respaced
+
                 added_any = False
-                if abs(x_pos) <= vis_half_w:
-                    field_nodes.append(
-                        FieldNode(
-                            id=f"UUV-T{r + 1}R{k_side}",
-                            x_km=x_pos,
-                            y_km=y_r,
-                            tier=r,
-                            r_bubble_km=r_track_eff_km,
-                            is_responder=False,
+                for side_tag, x0_p, x1_p in (("R", x0_pos, x1_pos), ("L", x0_neg, x1_neg)):
+                    if abs(x0_p) <= vis_half_w:
+                        shift_s = abs(x1_p - x0_p) / max(v_uuv_km_s, 1e-6)
+                        t_respace_end = t_depart + max(t_recover_s, shift_s)
+                        peer_wps = [
+                            Waypoint(t_s=t_start_s, x_km=x0_p, y_km=y_r, state="READY", bubble_active=False),
+                            Waypoint(t_s=t_depart, x_km=x0_p, y_km=y_r, state="RECOVERING", bubble_active=False),
+                            Waypoint(t_s=t_respace_end, x_km=x1_p, y_km=y_r, state="READY", bubble_active=False),
+                            Waypoint(t_s=max(t_end_s, t_respace_end + 1.0), x_km=x1_p, y_km=y_r, state="READY", bubble_active=False),
+                        ]
+                        vehicles.append(
+                            AnimatedVehicle(
+                                id=f"UUV-T{r + 1}{side_tag}{k_side}",
+                                label=f"T{r + 1}{side_tag}{k_side}",
+                                kind="uuv_peer",
+                                color_slot=r % 2,
+                                r_bubble_km=r_track_eff_km,
+                                waypoints=peer_wps,
+                            )
                         )
-                    )
-                    added_any = True
-                if abs(x_neg) <= vis_half_w:
-                    field_nodes.append(
-                        FieldNode(
-                            id=f"UUV-T{r + 1}L{k_side}",
-                            x_km=x_neg,
-                            y_km=y_r,
-                            tier=r,
-                            r_bubble_km=r_track_eff_km,
-                            is_responder=False,
-                        )
-                    )
-                    added_any = True
-                if not added_any or k_side > 12:
+                        added_any = True
+                if not added_any:
                     break
                 k_side += 1
 
-        # First tier handoff
         first_y = y_field_top + 0.5 * dy_cell
         t_first_acq = max(0.0, (first_y - r_track_eff_km - y_entry_km) / v_sub_km_s)
         t_arrive_s = t_first_acq
@@ -574,7 +595,6 @@ def evaluate_tracking(
             dx_max_km = math.sqrt((reach_km * reach_km) - (dy_km * dy_km))
             optimal_lateral_spacing_km = max(1.0, 2.0 * dx_max_km)
             calculated_behind_stations = max(1, int(math.ceil(w_corridor_km / optimal_lateral_spacing_km)))
-            # Honest worst-case lateral launch offset for the optimal station line across W
             dx_worst_km = min(dx_max_km, w_corridor_km / (2.0 * calculated_behind_stations))
         else:
             dx_max_km = 0.0
@@ -598,7 +618,6 @@ def evaluate_tracking(
         handoff_x_km = x_track_km
         handoff_y_km = y_entry_km + v_sub_km_s * t_handoff_s
 
-        # Visual neighbor standby station on opposite side for symmetric spatial context
         if dx_worst_km > 1.0 and mode not in ("air_sonobuoy", "rocket_sensor"):
             field_nodes.append(
                 FieldNode(
@@ -618,7 +637,6 @@ def evaluate_tracking(
             and t_handoff_s <= t_exp_s
         )
 
-        # Build archetype-specific animated vehicles & travel paths
         if mode == "helo_dipping":
             # [ASM-013] True 2-helo alternating dipping leapfrog (HELO-A & HELO-B)
             calculated_total_assets = calculated_behind_stations * HELO_PAIR_SIZE
@@ -638,7 +656,6 @@ def evaluate_tracking(
             if not dip_ys:
                 dip_ys = [handoff_y_km]
 
-            # Compute exact enter/start/end timings for each dip so max 1-2 rings are ever active
             dip_starts: list[float] = []
             dip_ends: list[float] = []
             for k, dy_dip in enumerate(dip_ys):
@@ -648,7 +665,6 @@ def evaluate_tracking(
 
             for k, dy_dip in enumerate(dip_ys):
                 if k + 1 < len(dip_ys):
-                    # Hold 60s overlap after partner starts dipping, then reel in (ring vanishes!)
                     t_end_k = max(dip_starts[k] + 60.0, dip_starts[k + 1] + 60.0)
                 else:
                     t_exit_horizon = (y_horizon_end_km - y_entry_km) / v_sub_km_s
@@ -665,24 +681,11 @@ def evaluate_tracking(
                 ]
 
                 if not handoff_will_pass:
-                    # Honest failed transit toward datum, then disengage
                     wps.append(
-                        Waypoint(
-                            t_s=t_arrive_s,
-                            x_km=handoff_x_km + side_sign * 2.0,
-                            y_km=handoff_y_km,
-                            state="DISENGAGED",
-                            bubble_active=False,
-                        )
+                        Waypoint(t_s=t_arrive_s, x_km=handoff_x_km + side_sign * 2.0, y_km=handoff_y_km, state="DISENGAGED", bubble_active=False)
                     )
                     wps.append(
-                        Waypoint(
-                            t_s=max(t_end_s, t_arrive_s + 1.0),
-                            x_km=handoff_x_km + side_sign * 2.0,
-                            y_km=handoff_y_km,
-                            state="DISENGAGED",
-                            bubble_active=False,
-                        )
+                        Waypoint(t_s=max(t_end_s, t_arrive_s + 1.0), x_km=handoff_x_km + side_sign * 2.0, y_km=handoff_y_km, state="DISENGAGED", bubble_active=False)
                     )
                 else:
                     my_dips = [k for k in range(len(dip_ys)) if k % 2 == helo_idx]
@@ -693,90 +696,28 @@ def evaluate_tracking(
                         t_de = dip_ends[k]
 
                         if idx_in_list == 0:
-                            # Direct dash from standby station to first assigned dip
-                            flight_s = math.hypot(x_track_km - prev_x, dy_dip - prev_y) / max(
-                                v_sprint_km_s, 1e-6
-                            )
+                            flight_s = math.hypot(x_track_km - prev_x, dy_dip - prev_y) / max(v_sprint_km_s, 1e-6)
                             t_launch_helo = max(t_cue_s, t_ds - flight_s)
                             if t_launch_helo > t_cue_s + 1.0:
-                                wps.append(
-                                    Waypoint(
-                                        t_s=t_launch_helo,
-                                        x_km=prev_x,
-                                        y_km=prev_y,
-                                        state="STANDBY",
-                                        bubble_active=False,
-                                    )
-                                )
-                            wps.append(
-                                Waypoint(
-                                    t_s=t_ds,
-                                    x_km=x_track_km,
-                                    y_km=dy_dip,
-                                    state="DIPPING",
-                                    bubble_active=True,
-                                )
-                            )
+                                wps.append(Waypoint(t_s=t_launch_helo, x_km=prev_x, y_km=prev_y, state="STANDBY", bubble_active=False))
+                            wps.append(Waypoint(t_s=t_ds, x_km=x_track_km, y_km=dy_dip, state="DIPPING", bubble_active=True))
                         else:
-                            # Leapfrog arc around active partner (offset laterally so path is clearly visible)
                             t_mid = 0.5 * (prev_t + t_ds)
                             arc_x = side_sign * max(6.5, r_track_eff_km * 1.15)
                             arc_y = 0.5 * (prev_y + dy_dip)
-                            wps.append(
-                                Waypoint(
-                                    t_s=t_mid,
-                                    x_km=arc_x,
-                                    y_km=arc_y,
-                                    state="TRANSITING",
-                                    bubble_active=False,
-                                )
-                            )
-                            wps.append(
-                                Waypoint(
-                                    t_s=t_ds,
-                                    x_km=x_track_km,
-                                    y_km=dy_dip,
-                                    state="DIPPING",
-                                    bubble_active=True,
-                                )
-                            )
+                            wps.append(Waypoint(t_s=t_mid, x_km=arc_x, y_km=arc_y, state="TRANSITING", bubble_active=False))
+                            wps.append(Waypoint(t_s=t_ds, x_km=x_track_km, y_km=dy_dip, state="DIPPING", bubble_active=True))
 
-                        # End of dip: reel in -> ring vanishes immediately!
                         next_state = "TRANSITING" if idx_in_list + 1 < len(my_dips) else "DISENGAGED"
-                        wps.append(
-                            Waypoint(
-                                t_s=t_de,
-                                x_km=x_track_km,
-                                y_km=dy_dip,
-                                state=next_state,
-                                bubble_active=False,
-                            )
-                        )
+                        wps.append(Waypoint(t_s=t_de, x_km=x_track_km, y_km=dy_dip, state=next_state, bubble_active=False))
                         prev_x, prev_y, prev_t = x_track_km, dy_dip, t_de
 
-                    # Final disengaged hold/egress point
                     egress_x = prev_x + side_sign * 8.0
                     egress_y = min(y_horizon_end_km, prev_y + 4.0)
                     t_egress = min(t_end_s, prev_t + 240.0)
                     if t_egress > prev_t + 1.0:
-                        wps.append(
-                            Waypoint(
-                                t_s=t_egress,
-                                x_km=egress_x,
-                                y_km=egress_y,
-                                state="DISENGAGED",
-                                bubble_active=False,
-                            )
-                        )
-                    wps.append(
-                        Waypoint(
-                            t_s=max(t_end_s, t_egress + 1.0),
-                            x_km=egress_x,
-                            y_km=egress_y,
-                            state="DISENGAGED",
-                            bubble_active=False,
-                        )
-                    )
+                        wps.append(Waypoint(t_s=t_egress, x_km=egress_x, y_km=egress_y, state="DISENGAGED", bubble_active=False))
+                    wps.append(Waypoint(t_s=max(t_end_s, t_egress + 1.0), x_km=egress_x, y_km=egress_y, state="DISENGAGED", bubble_active=False))
 
                 vehicles.append(
                     AnimatedVehicle(
@@ -790,12 +731,10 @@ def evaluate_tracking(
                 )
 
         elif mode == "mobile_pacer":
-            # USV or Crewed Surface / SSK: honest diagonal sprint from standby -> continuous pacing
             unit_word = "USV" if arch_id == "usv" else "hull"
             calculated_total_assets = calculated_behind_stations
             calculated_sizing_summary = (
-                f"{calculated_total_assets} {unit_word}(s) across W "
-                f"(S_lat {optimal_lateral_spacing_km:.0f} km)"
+                f"{calculated_total_assets} {unit_word}(s) across W (S_lat {optimal_lateral_spacing_km:.0f} km)"
                 if calculated_total_assets > 0
                 else "Cannot reach before t_exp"
             )
@@ -808,38 +747,11 @@ def evaluate_tracking(
             ]
             if handoff_will_pass:
                 t_horizon = (y_horizon_end_km - y_entry_km) / v_sub_km_s
-                wps.append(
-                    Waypoint(t_s=t_arrive_s, x_km=handoff_x_km, y_km=handoff_y_km, state="ENGAGED", bubble_active=True)
-                )
-                wps.append(
-                    Waypoint(
-                        t_s=max(t_arrive_s + 1.0, t_horizon),
-                        x_km=x_track_km,
-                        y_km=y_horizon_end_km,
-                        state="DISENGAGED",
-                        bubble_active=False,
-                    )
-                )
+                wps.append(Waypoint(t_s=t_arrive_s, x_km=handoff_x_km, y_km=handoff_y_km, state="ENGAGED", bubble_active=True))
+                wps.append(Waypoint(t_s=max(t_arrive_s + 1.0, t_horizon), x_km=x_track_km, y_km=y_horizon_end_km, state="DISENGAGED", bubble_active=False))
             else:
-                # Visually show honest sprint failing to catch up or arriving late -> disengaged
-                wps.append(
-                    Waypoint(
-                        t_s=t_arrive_s,
-                        x_km=handoff_x_km,
-                        y_km=min(y_horizon_end_km, handoff_y_km),
-                        state="DISENGAGED",
-                        bubble_active=False,
-                    )
-                )
-                wps.append(
-                    Waypoint(
-                        t_s=max(t_end_s, t_arrive_s + 1.0),
-                        x_km=handoff_x_km,
-                        y_km=min(y_horizon_end_km, handoff_y_km),
-                        state="DISENGAGED",
-                        bubble_active=False,
-                    )
-                )
+                wps.append(Waypoint(t_s=t_arrive_s, x_km=handoff_x_km, y_km=min(y_horizon_end_km, handoff_y_km), state="DISENGAGED", bubble_active=False))
+                wps.append(Waypoint(t_s=max(t_end_s, t_arrive_s + 1.0), x_km=handoff_x_km, y_km=min(y_horizon_end_km, handoff_y_km), state="DISENGAGED", bubble_active=False))
 
             vehicles.append(
                 AnimatedVehicle(
@@ -853,7 +765,6 @@ def evaluate_tracking(
             )
 
         elif mode == "air_sonobuoy":
-            # MPA + Sonobuoys [ASM-013, ASM-020]
             step_km = max(2.0, OVERLAP_SPACING_FACTOR * r_track_eff_km)
             remaining_km = max(0.0, y_horizon_end_km - handoff_y_km)
             track_tiers = max(1, int(math.ceil(remaining_km / step_km)) + 1)
@@ -867,7 +778,6 @@ def evaluate_tracking(
                 else "Cannot reach before t_exp"
             )
 
-            # Visual entry edge behind downstream box so path stays cleanly framed
             vis_launch_y = min(launch_y_km, y_horizon_end_km + 14.0)
             vis_launch_x = max(-w_corridor_km * 0.4, min(w_corridor_km * 0.4, launch_x_km))
             wps = [
@@ -904,28 +814,12 @@ def evaluate_tracking(
                     )
 
             last_t = wps[-1].t_s
-            wps.append(
-                Waypoint(
-                    t_s=max(t_end_s, last_t + 60.0),
-                    x_km=vis_launch_x * 0.6,
-                    y_km=y_horizon_end_km + 6.0,
-                    state="DISENGAGED",
-                    bubble_active=False,
-                )
-            )
+            wps.append(Waypoint(t_s=max(t_end_s, last_t + 60.0), x_km=vis_launch_x * 0.6, y_km=y_horizon_end_km + 6.0, state="DISENGAGED", bubble_active=False))
             vehicles.append(
-                AnimatedVehicle(
-                    id="MPA-01",
-                    label="MPA-01",
-                    kind="mpa",
-                    color_slot=0,
-                    r_bubble_km=0.0,
-                    waypoints=wps,
-                )
+                AnimatedVehicle(id="MPA-01", label="MPA-01", kind="mpa", color_slot=0, r_bubble_km=0.0, waypoints=wps)
             )
 
         elif mode == "rocket_sensor":
-            # Experimental Rocket-Delivered Sensor [ASM-015]
             step_km = max(2.0, OVERLAP_SPACING_FACTOR * r_track_eff_km)
             remaining_km = max(0.0, y_horizon_end_km - handoff_y_km)
             track_tiers = max(1, int(math.ceil(remaining_km / step_km)) + 1)
@@ -945,9 +839,7 @@ def evaluate_tracking(
                 sy = min(y_horizon_end_km, handoff_y_km + k * step_km)
                 t_sub_at_sy = (sy - y_entry_km) / v_sub_km_s
                 t_splash = t_arrive_s if k == 0 else max(t_arrive_s, t_sub_at_sy - 25.0)
-                flight_s = math.hypot(x_track_km - launch_x_km, sy - launch_y_km) / max(
-                    v_sprint_km_s, 1e-6
-                )
+                flight_s = math.hypot(x_track_km - launch_x_km, sy - launch_y_km) / max(v_sprint_km_s, 1e-6)
                 t_launch = max(t_cue_s, t_splash - flight_s)
                 t_rel = (sy + r_track_eff_km - y_entry_km) / v_sub_km_s
                 if handoff_will_pass or k == 0:
@@ -964,7 +856,6 @@ def evaluate_tracking(
                             t_release_s=t_rel,
                         )
                     )
-                    # Add rocket boost vehicle track for each salvo round
                     vehicles.append(
                         AnimatedVehicle(
                             id=f"RKT-{k + 1:02d}",
@@ -1025,12 +916,14 @@ def evaluate_tracking(
         mode=mode,
         sensor_type=spec["sensor_type"],
         speculative=spec["speculative"],
+        platform_group_id=spec["platform_group_id"],
         assumption_id=spec["assumption_id"],
         stage2_note=spec.get("stage2_note"),
         y_horizon_start_km=y_picket_km,
         y_horizon_end_km=y_horizon_end_km,
         r0_aou_km=tracking_input.r0_aou_km,
         t_cue_s=t_cue_s,
+        t_recover_s=t_recover_s,
         v_sprint_knots=v_sprint_kt,
         v_track_knots=v_track_kt,
         r_track_nom_km=r_track_nom_km,
@@ -1054,6 +947,8 @@ def evaluate_tracking(
         calculated_total_assets=calculated_total_assets,
         calculated_sizing_summary=calculated_sizing_summary,
         uuv_tier_counts=uuv_tier_counts,
+        uuv_initial_spacing_km=uuv_initial_spacing_km,
+        uuv_respaced_spacing_km=uuv_respaced_spacing_km,
         uuv_leg_dwell_min=uuv_leg_dwell_min,
         uuv_comm_surface_min=uuv_comm_surface_min,
         expendable_rounds_or_buoys=expendable_count,

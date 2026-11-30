@@ -245,6 +245,7 @@
     _renderExposureWindowBar() {
       const tl = this.result.timeline;
       const tr = this.result.tracking || null;
+      const eff = this.result.effector || null;
       const totalSpan = Math.max(1e-6, tl.t_end_s - tl.t_start_s);
 
       if (this.result.delta_x_min_km <= 0) {
@@ -252,6 +253,7 @@
         this.dom.markerEntry.style.display = "none";
         this.dom.markerExit.style.display = "none";
         if (this.dom.markerHandoff) this.dom.markerHandoff.style.display = "none";
+        if (this.dom.markerNeutralized) this.dom.markerNeutralized.style.display = "none";
         this.dom.axisSummary.textContent =
           "Coverage Gap: No passive detection cue (t_exp = 0) · Handoff FAIL";
         return;
@@ -274,7 +276,6 @@
       this.dom.markerExit.style.left = `${exitPct}%`;
       this.dom.markerExitLabel.textContent = `t_exp (${formatDurationCompact(tl.t_exp_s)})`;
 
-      // Stage 1b tracker handoff marker on Exposure Window Bar
       if (this.dom.markerHandoff && tr) {
         const hPct = ((tr.t_handoff_s - tl.t_start_s) / totalSpan) * 100;
         const clampedPct = Math.max(2, Math.min(98, hPct));
@@ -288,15 +289,33 @@
           : `✕ ${tr.feasible ? "Late" : "Infeasible"}`;
       }
 
-      this.dom.axisSummary.textContent = tr
-        ? tr.handoff_summary
-        : `Exposure Window: t = 0 → t = ${formatDurationCompact(tl.t_exp_s)}`;
+      // Phase 1c deterministic Neutralized marker [ASM-022, ASM-023]
+      if (this.dom.markerNeutralized) {
+        if (eff && eff.outcome && eff.outcome.engaged && eff.engagement_band) {
+          const nPct = ((eff.engagement_band.t_neutralized_s - tl.t_start_s) / totalSpan) * 100;
+          this.dom.markerNeutralized.style.display = "block";
+          this.dom.markerNeutralized.style.left = `${Math.max(2, Math.min(98, nPct))}%`;
+          this.dom.markerNeutralizedLabel.textContent = `✦ Neut. (${formatDurationCompact(
+            eff.engagement_band.t_neutralized_s
+          )})`;
+        } else {
+          this.dom.markerNeutralized.style.display = "none";
+        }
+      }
+
+      this.dom.axisSummary.textContent =
+        eff && eff.outcome
+          ? eff.outcome.summary
+          : tr
+          ? tr.handoff_summary
+          : `Exposure Window: t = 0 → t = ${formatDurationCompact(tl.t_exp_s)}`;
     }
 
     _emitState() {
       if (!this.result) return;
       const tl = this.result.timeline;
       const tr = this.result.tracking || null;
+      const eff = this.result.effector || null;
       const state = this.computeSubmarineState(this.currentTimeS);
 
       this.dom.scrubber.value = String(state.t_s);
@@ -318,9 +337,20 @@
         }
       }
 
+      const neutralized = Boolean(
+        eff &&
+          eff.outcome &&
+          eff.outcome.engaged &&
+          eff.engagement_band &&
+          state.t_s >= eff.engagement_band.t_neutralized_s
+      );
+
       const badge = this.dom.readoutStatus;
       badge.className = "status-badge";
-      if (tr && tr.handoff_pass && state.t_s >= tr.t_handoff_s) {
+      if (neutralized) {
+        badge.classList.add("status-neutralized");
+        badge.textContent = "NEUTRALIZED";
+      } else if (tr && tr.handoff_pass && state.t_s >= tr.t_handoff_s) {
         badge.classList.add("status-handoff");
         badge.textContent = "TRACKER LOCKED";
       } else if (state.status === "DETECTED") {

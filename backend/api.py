@@ -1,7 +1,8 @@
-"""Thin FastAPI transport layer exposing the Stage 1a + Stage 1b calculation engine.
+"""Thin FastAPI transport layer exposing Stage 1a + Stage 1b.v2 + Phase 1c engines.
 
-Keeps all physics, geometry, and tracking math strictly inside backend/barrier_model.py
-and backend/tracking_model.py. Serves the local browser UI from frontend/.
+Keeps all physics, geometry, tracking, and effector math strictly inside
+backend/barrier_model.py, backend/tracking_model.py, and backend/effector_model.py.
+Serves the local browser UI from frontend/.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from backend.assumptions import (
     DEFAULT_ALPHA,
     DEFAULT_ARRAY_LENGTH_M,
     DEFAULT_CORRIDOR_WIDTH_KM,
+    DEFAULT_EFFECTOR_ARCHETYPE_ID,
     DEFAULT_ETA,
     DEFAULT_K_ACOUSTIC_SPRINT,
     DEFAULT_L_BASE_M,
@@ -25,6 +27,7 @@ from backend.assumptions import (
     DEFAULT_R0_AOU_KM,
     DEFAULT_R_BASE_KM,
     DEFAULT_T_CUE_MIN,
+    DEFAULT_T_RECOVER_MIN,
     DEFAULT_TRACKER_ARCHETYPE_ID,
     DEFAULT_TRANSIT_DEPTH_KM,
     DEFAULT_V_QUIET_KNOTS,
@@ -32,20 +35,21 @@ from backend.assumptions import (
     get_parameter_schema,
 )
 from backend.barrier_model import BarrierInput, evaluate_barrier
+from backend.effector_model import EffectorInput, evaluate_effector
 from backend.tracking_model import TrackingInput, evaluate_tracking
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 
 app = FastAPI(
-    title="Hybrid Fleet Capability Sizing Model — Stage 1b",
-    version="0.3.0",
-    description="Canonical 2-sensor passive barrier & behind-picket tracking handoff API.",
+    title="Hybrid Fleet Capability Sizing Model — Stage 1b.v2 + Phase 1c",
+    version="0.4.0",
+    description="Canonical 2-sensor passive barrier, behind-picket tracking, and deterministic effector API.",
 )
 
 
 class BarrierRequest(BaseModel):
-    """Validated JSON payload for POST /api/evaluate (Stage 1a + Stage 1b)."""
+    """Validated JSON payload for POST /api/evaluate (Stage 1a + Stage 1b.v2 + Phase 1c)."""
 
     corridor_width_km: float = Field(default=DEFAULT_CORRIDOR_WIDTH_KM.value, gt=0.0, le=2000.0)
     transit_depth_km: float = Field(default=DEFAULT_TRANSIT_DEPTH_KM.value, gt=0.0, le=2000.0)
@@ -56,22 +60,33 @@ class BarrierRequest(BaseModel):
     r_base_km: float = Field(default=DEFAULT_R_BASE_KM.value, gt=0.0, le=500.0)
     l_base_m: float = Field(default=DEFAULT_L_BASE_M.value, gt=0.0, le=5000.0)
     alpha: float = Field(default=DEFAULT_ALPHA.value, ge=0.05, le=1.0)
-    # Stage 1b: Submarine speed toggle & acoustic multiplier [ASM-009]
+    # Stage 1b.v2: Submarine speed toggle & acoustic multiplier [ASM-009]
     sub_speed_mode: Literal["quiet", "sprint"] = Field(default="quiet")
     v_sprint_sub_knots: float = Field(default=DEFAULT_V_SPRINT_SUB_KNOTS.value, gt=0.0, le=50.0)
     k_acoustic_sprint: float = Field(default=DEFAULT_K_ACOUSTIC_SPRINT.value, ge=1.0, le=4.0)
-    # Stage 1b: Shared cueing & active tracker archetype [ASM-010..020]
+    # Stage 1b.v2: Shared cueing/recovery & active tracker archetype [ASM-010..021]
     r0_aou_km: float = Field(default=DEFAULT_R0_AOU_KM.value, ge=0.0, le=50.0)
     t_cue_min: float = Field(default=DEFAULT_T_CUE_MIN.value, ge=0.0, le=60.0)
+    t_recover_min: float = Field(default=DEFAULT_T_RECOVER_MIN.value, gt=0.0, le=120.0)
     tracker_archetype: str = Field(default=DEFAULT_TRACKER_ARCHETYPE_ID)
     tracker_v_sprint_knots: float | None = Field(default=None, gt=0.0, le=5000.0)
     tracker_v_track_knots: float | None = Field(default=None, ge=0.0, le=100.0)
     tracker_r_track_km: float | None = Field(default=None, gt=0.0, le=100.0)
     tracker_standby_offset_km: float | None = Field(default=None, ge=0.0, le=1000.0)
+    # Phase 1c: Deterministic effectors & loitering munition field [ASM-022..026]
+    effector_archetype: str = Field(default=DEFAULT_EFFECTOR_ARCHETYPE_ID)
+    effector_delivery_offset_km: float | None = Field(default=None, ge=0.0, le=500.0)
+    effector_r_launch_km: float | None = Field(default=None, ge=0.0, le=500.0)
+    effector_r_reach_km: float | None = Field(default=None, ge=0.0, le=200.0)
+    effector_v_weapon_knots: float | None = Field(default=None, gt=0.0, le=3000.0)
+    effector_t_kill_min: float | None = Field(default=None, gt=0.0, le=120.0)
+    effector_p_eff: float | None = Field(default=None, gt=0.0, le=1.0)
+    effector_r_loiter_km: float | None = Field(default=None, gt=0.0, le=50.0)
+    effector_v_loiter_knots: float | None = Field(default=None, gt=0.0, le=50.0)
 
 
 def _run_combined_evaluation(req: BarrierRequest) -> dict[str, Any]:
-    """Execute canonical 2-sensor barrier + behind-picket tracking engine."""
+    """Execute canonical 2-sensor barrier + behind-picket tracking + Phase 1c effector engines."""
     barrier_in = BarrierInput(
         corridor_width_km=req.corridor_width_km,
         transit_depth_km=req.transit_depth_km,
@@ -92,6 +107,7 @@ def _run_combined_evaluation(req: BarrierRequest) -> dict[str, Any]:
         archetype_id=req.tracker_archetype,
         r0_aou_km=req.r0_aou_km,
         t_cue_min=req.t_cue_min,
+        t_recover_min=req.t_recover_min,
         v_sprint_knots=req.tracker_v_sprint_knots,
         v_track_knots=req.tracker_v_track_knots,
         r_track_km=req.tracker_r_track_km,
@@ -99,20 +115,35 @@ def _run_combined_evaluation(req: BarrierRequest) -> dict[str, Any]:
     )
     tracking_res = evaluate_tracking(barrier_res, tracking_in)
 
+    effector_in = EffectorInput(
+        effector_id=req.effector_archetype,
+        t_recover_min=req.t_recover_min,
+        delivery_offset_km=req.effector_delivery_offset_km,
+        r_launch_km=req.effector_r_launch_km,
+        r_reach_km=req.effector_r_reach_km,
+        v_weapon_knots=req.effector_v_weapon_knots,
+        t_kill_min=req.effector_t_kill_min,
+        p_eff=req.effector_p_eff,
+        r_loiter_km=req.effector_r_loiter_km,
+        v_loiter_knots=req.effector_v_loiter_knots,
+    )
+    effector_res = evaluate_effector(barrier_res, tracking_res, effector_in)
+
     payload = barrier_res.to_dict()
     payload["tracking"] = tracking_res.to_dict()
+    payload["effector"] = effector_res.to_dict()
     return payload
 
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
     """Liveness probe."""
-    return {"status": "ok", "stage": "1b"}
+    return {"status": "ok", "stage": "1c"}
 
 
 @app.get("/api/config")
 def get_config() -> dict[str, Any]:
-    """Return parameter schema, bounds, archetype presets, and initial Stage 1b result."""
+    """Return parameter schema, bounds, archetype & effector presets, and initial Stage 1c result."""
     schema = get_parameter_schema()
     initial_result = _run_combined_evaluation(BarrierRequest())
     return {
@@ -123,7 +154,7 @@ def get_config() -> dict[str, Any]:
 
 @app.post("/api/evaluate")
 def evaluate(request: BarrierRequest) -> dict[str, Any]:
-    """Run the pure Python Stage 1a + Stage 1b calculation engine."""
+    """Run the pure Python Stage 1a + Stage 1b.v2 + Phase 1c calculation engine."""
     try:
         return _run_combined_evaluation(request)
     except ValueError as exc:

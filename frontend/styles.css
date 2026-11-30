@@ -150,6 +150,25 @@ body {
 
 .handoff-pill.fail strong { color: #fda4af; }
 
+.outcome-pill.engaged {
+  border-color: rgba(251, 146, 60, 0.58);
+  background: rgba(124, 45, 18, 0.36);
+}
+
+.outcome-pill.engaged strong { color: #fed7aa; }
+
+.outcome-pill.failed {
+  border-color: rgba(244, 63, 94, 0.55);
+  background: rgba(136, 19, 55, 0.35);
+}
+
+.outcome-pill.failed strong { color: #fda4af; }
+
+.dot-engaged {
+  background: #fb923c;
+  box-shadow: 0 0 8px rgba(251, 146, 60, 0.8);
+}
+
 .pill-dot {
   width: 7px;
   height: 7px;
@@ -636,7 +655,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 4px;
+  margin-top: 16px;
   font-size: 10px;
   color: var(--text-muted);
   gap: 8px;
@@ -1176,4 +1195,75 @@ body {
   .workspace { flex-direction: column; }
   .canvas-panel { min-height: 460px; }
   .side-panel { width: 100%; border-left: none; border-top: 1px solid var(--border-subtle); }
+}
+
+/* Phase 1c Effectors, Derived Band, & Re-Spacing Styling */
+.swatch-effector {
+  background: rgba(251, 146, 60, 0.32);
+  border: 1px solid #fb923c;
+}
+
+.swatch-respace {
+  background: #38bdf8;
+  border-radius: 50%;
+}
+
+.status-neutralized {
+  background: rgba(234, 88, 12, 0.25);
+  color: #fed7aa;
+  border: 1px solid rgba(251, 146, 60, 0.68);
+  box-shadow: 0 0 10px rgba(251, 146, 60, 0.28);
+}
+
+.marker-neutralized {
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  z-index: 3;
+  background: #fb923c;
+  box-shadow: 0 0 8px rgba(251, 146, 60, 0.85);
+}
+
+.marker-neutralized .marker-tag {
+  position: absolute;
+  bottom: -16px;
+  top: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 4px;
+  border-radius: 3px;
+  color: #fed7aa;
+  background: rgba(124, 45, 18, 0.9);
+}
+
+.status-strip-item.engaged .strip-v {
+  color: #fdba74;
+}
+
+.accordion-item.active-effector {
+  border-color: rgba(251, 146, 60, 0.72);
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.22);
+}
+
+.accordion-item.active-effector .acc-dot {
+  background: #fb923c;
+  box-shadow: 0 0 7px rgba(251, 146, 60, 0.8);
+}
+
+.hero-kpi.kpi-outcome.engaged {
+  border-color: rgba(251, 146, 60, 0.55);
+  background: linear-gradient(160deg, rgba(251, 146, 60, 0.15), var(--bg-card));
+}
+
+.hero-kpi.kpi-outcome.engaged .kpi-value {
+  color: #fed7aa;
+}
+
+.hero-kpi.kpi-outcome.fail {
+  border-color: rgba(244, 63, 94, 0.58);
+  background: linear-gradient(160deg, rgba(244, 63, 94, 0.16), var(--bg-card));
+}
+
+.hero-kpi.kpi-outcome.fail .kpi-value {
+  color: #fda4af;
 }
