@@ -55,10 +55,19 @@
       format: (v) => `${Number(v).toFixed(1)} kt`,
       parse: (v) => Number(v),
     },
-    k_acoustic_sprint: {
-      input: $("slider-k-acoustic"),
-      label: $("val-k-acoustic"),
-      format: (v) => `${Number(v).toFixed(2)}×`,
+    heading_uncertainty_deg: {
+      input: $("slider-heading-uncertainty"),
+      label: $("val-heading-uncertainty"),
+      format: (v) => `±${Number(v).toFixed(0)}°`,
+      parse: (v) => Number(v),
+    },
+    sub_exit_heading_deg: {
+      input: $("slider-sub-exit-heading"),
+      label: $("val-sub-exit-heading"),
+      format: (v) => {
+        const n = Number(v);
+        return `${n > 0 ? "+" : ""}${n.toFixed(0)}°`;
+      },
       parse: (v) => Number(v),
     },
     r0_aou_km: {
@@ -200,6 +209,8 @@
       scrubber: $("time-scrubber"),
       exposureWindowFill: $("exposure-window-fill"),
       exposureWindowLabel: $("exposure-window-label"),
+      postExitWindowFill: $("post-exit-window-fill"),
+      postExitLabel: $("post-exit-label"),
       markerEntry: $("marker-entry"),
       markerExit: $("marker-exit"),
       markerExitLabel: $("marker-exit-label"),
@@ -242,19 +253,35 @@
     return `${n} ${unit || ""}`.trim();
   }
 
+  function previewCavitationMult(vKnots) {
+    if (vKnots <= 13.0) return 1.0;
+    return Math.min(2.2, Math.max(1.0, Math.pow(vKnots / 13.0, 0.85)));
+  }
+
   function updateSpeedModeUI() {
     $("btn-mode-quiet").classList.toggle("active", subSpeedMode === "quiet");
     $("btn-mode-sprint").classList.toggle("active", subSpeedMode === "sprint");
 
     $("row-v-quiet").hidden = subSpeedMode !== "quiet";
-    $("row-v-sprint-sub").hidden = subSpeedMode !== "sprint";
-    $("row-k-acoustic").hidden = subSpeedMode !== "sprint";
+    // Sprint/evade speed slider remains visible in both modes since sub evades straight at v_evade on lock [ASM-009]
+    $("row-v-sprint-sub").hidden = false;
 
     const vQuiet = Number(GLOBAL_SLIDERS.v_quiet_knots.input.value);
     const vSprint = Number(GLOBAL_SLIDERS.v_sprint_sub_knots.input.value);
-    const kAc = Number(GLOBAL_SLIDERS.k_acoustic_sprint.input.value);
-    $("label-mode-quiet").textContent = `${vQuiet.toFixed(1)} kt · 1.00× acoustic`;
-    $("label-mode-sprint").textContent = `${vSprint.toFixed(1)} kt · ${kAc.toFixed(2)}× passive`;
+    const kQuiet = previewCavitationMult(vQuiet);
+    const kSprint = previewCavitationMult(vSprint);
+    $("label-mode-quiet").textContent = `${vQuiet.toFixed(1)} kt · ${kQuiet.toFixed(2)}× passive`;
+    $("label-mode-sprint").textContent = `${vSprint.toFixed(1)} kt · ${kSprint.toFixed(2)}× passive`;
+
+    const activeV = subSpeedMode === "sprint" ? vSprint : vQuiet;
+    const activeK = previewCavitationMult(activeV);
+    const cavEl = $("cavitation-readout");
+    if (cavEl) {
+      cavEl.textContent =
+        activeV <= 13.0
+          ? `Cavitation k(${activeV.toFixed(1)} kt) = 1.00× (quiet floor ≤ 13 kt · ASM-009)`
+          : `Cavitation k(${activeV.toFixed(1)} kt) = ${activeK.toFixed(2)}× (> 13 kt passive boost · ASM-009)`;
+    }
   }
 
   function updateGlobalLabels() {
@@ -519,17 +546,19 @@
     if (activeTrk.v_sprint_knots !== undefined) payload.tracker_v_sprint_knots = activeTrk.v_sprint_knots;
     if (activeTrk.v_track_knots !== undefined) payload.tracker_v_track_knots = activeTrk.v_track_knots;
     if (activeTrk.r_track_km !== undefined) payload.tracker_r_track_km = activeTrk.r_track_km;
+    if (activeTrk.r_comms_km !== undefined) payload.tracker_r_comms_km = activeTrk.r_comms_km;
     if (activeTrk.standby_offset_km !== undefined) payload.tracker_standby_offset_km = activeTrk.standby_offset_km;
 
     const activeEff = effectorValues[selectedEffectorId] || {};
     if (activeEff.delivery_offset_km !== undefined) payload.effector_delivery_offset_km = activeEff.delivery_offset_km;
     if (activeEff.r_launch_km !== undefined) payload.effector_r_launch_km = activeEff.r_launch_km;
-    if (activeEff.r_reach_km !== undefined) payload.effector_r_reach_km = activeEff.r_reach_km;
+    if (activeEff.r_engage_km !== undefined) payload.effector_r_engage_km = activeEff.r_engage_km;
     if (activeEff.v_weapon_knots !== undefined) payload.effector_v_weapon_knots = activeEff.v_weapon_knots;
     if (activeEff.t_kill_min !== undefined) payload.effector_t_kill_min = activeEff.t_kill_min;
     if (activeEff.p_eff !== undefined) payload.effector_p_eff = activeEff.p_eff;
     if (activeEff.r_loiter_km !== undefined) payload.effector_r_loiter_km = activeEff.r_loiter_km;
     if (activeEff.v_loiter_knots !== undefined) payload.effector_v_loiter_knots = activeEff.v_loiter_knots;
+    if (activeEff.r_comms_km !== undefined) payload.effector_r_comms_km = activeEff.r_comms_km;
 
     return payload;
   }
@@ -562,17 +591,21 @@
     const eff = result.effector;
 
     // Header Pills
+    const psi = result.timeline.sub_exit_heading_deg || 0;
+    const psiStr = psi === 0 ? "" : ` · ψ ${psi > 0 ? "+" : ""}${psi.toFixed(0)}°`;
     $("header-speed-tag").textContent =
       result.sub_speed_mode === "sprint"
-        ? `SPRINT · ${result.v_sub_knots.toFixed(1)} kt (${result.acoustic_multiplier.toFixed(2)}×)`
-        : `QUIET · ${result.v_sub_knots.toFixed(1)} kt`;
+        ? `SPRINT · ${result.v_sub_knots.toFixed(1)} kt (${result.acoustic_multiplier.toFixed(2)}×)${psiStr}`
+        : `QUIET · ${result.v_sub_knots.toFixed(1)} kt (${result.acoustic_multiplier.toFixed(2)}×)${psiStr}`;
 
     const hPill = $("header-handoff-pill");
     const hDot = $("header-handoff-dot");
     hPill.className = `layer-pill handoff-pill ${tr.handoff_pass ? "pass" : "fail"}`;
     hDot.className = `pill-dot ${tr.handoff_pass ? "dot-pass" : "dot-fail"}`;
     $("header-handoff-text").textContent = tr.handoff_pass
-      ? `PASS (+${(tr.handoff_margin_s / 60).toFixed(1)}m)`
+      ? tr.post_exit_reacq
+        ? `PASS · POST-EXIT (+${(tr.handoff_margin_s / 60).toFixed(1)}m)`
+        : `PASS (+${(tr.handoff_margin_s / 60).toFixed(1)}m)`
       : tr.handoff_status.replace("FAIL_", "FAIL · ").replace(/_/g, " ");
 
     const oPill = $("header-outcome-pill");
@@ -585,7 +618,11 @@
 
     // Persistent Status Strip
     $("strip-handoff").className = `status-strip-item ${tr.handoff_pass ? "pass" : "fail"}`;
-    $("strip-handoff-val").textContent = tr.handoff_pass ? "PASS" : "FAIL";
+    $("strip-handoff-val").textContent = tr.handoff_pass
+      ? tr.post_exit_reacq
+        ? "PASS (POST)"
+        : "PASS"
+      : "FAIL";
     $("strip-outcome").className = `status-strip-item ${eff.outcome.engaged ? "engaged" : "fail"}`;
     $("strip-outcome-val").textContent = eff.outcome.engaged ? "NEUTRALIZED" : "NO KILL";
     $("strip-texp-val").textContent = result.has_coverage_gap
@@ -599,22 +636,27 @@
     // Outputs Tab — Hero KPIs
     const hCard = $("kpi-handoff-card");
     hCard.className = `hero-kpi kpi-handoff ${tr.handoff_pass ? "pass" : "fail"}`;
-    $("out-handoff-status").textContent = tr.handoff_pass ? "PASS" : "FAIL";
+    $("out-handoff-status").textContent = tr.handoff_pass
+      ? tr.post_exit_reacq
+        ? "PASS (RE-ACQ)"
+        : "PASS"
+      : "FAIL";
     $("out-handoff-sub").textContent = tr.handoff_pass
-      ? `Arrives ${formatHeroTime(tr.t_handoff_s)} (${(tr.handoff_margin_s / 60).toFixed(1)}m margin)`
+      ? `t_h ${formatHeroTime(tr.t_handoff_s)} ≤ t_max ${formatHeroTime(tr.t_max_handoff_s)}`
       : tr.handoff_status.replace("FAIL_", "").replace(/_/g, " ");
 
     const oCard = $("kpi-outcome-card");
     oCard.className = `hero-kpi kpi-outcome ${eff.outcome.engaged ? "engaged" : "fail"}`;
     $("out-effector-status").textContent = eff.outcome.engaged ? "NEUTRALIZED" : "FAILED";
     $("out-effector-sub").textContent = eff.outcome.engaged
-      ? `t_neut +${(eff.engagement_band.t_neutralized_s / 60).toFixed(1)}m · ${eff.outcome.stochastic_mode}`
+      ? `t_neut +${(eff.engagement_band.t_neutralized_s / 60).toFixed(1)}m · vs ${result.v_evade_knots.toFixed(0)} kt evade`
       : eff.outcome.status.replace(/_/g, " ");
 
-    // Phase 1c Derived Band & P_eff Telemetry
+    // Phase 1c.1 Derived Band, Dwell & P_eff Telemetry
     $("out-band-depth").textContent = eff.engagement_band.active
       ? `${eff.engagement_band.band_depth_km.toFixed(2)} km`
       : "—";
+    $("out-dwell-metric").textContent = `${(eff.outcome.t_in_zone_s / 60).toFixed(1)}m / ${(eff.t_kill_s / 60).toFixed(1)}m (${eff.outcome.dwell_pass ? "OK" : "SHORT"})`;
     $("out-band-bounds").textContent = eff.engagement_band.active
       ? `${eff.engagement_band.y_start_km.toFixed(1)} → ${eff.engagement_band.y_end_km.toFixed(1)} km`
       : "Inactive";
@@ -631,7 +673,7 @@
         ? eff.loiter_sizing_summary
         : `${eff.launch_distance_km.toFixed(1)} / ${eff.max_envelope_km.toFixed(1)} km`;
 
-    // Even Re-Spacing metric (show Loitering field if active, else UUV field if active)
+    // Even Re-Spacing metric
     if (eff.loiter_initial_spacing_km && eff.loiter_respaced_spacing_km) {
       $("out-respace-metric").textContent = `${eff.loiter_initial_spacing_km.toFixed(1)} → ${eff.loiter_respaced_spacing_km.toFixed(1)} km`;
     } else if (tr.uuv_initial_spacing_km && tr.uuv_respaced_spacing_km) {
@@ -648,7 +690,24 @@
       ? "Unbounded"
       : `${tr.r_aou_at_handoff_km.toFixed(1)} km`;
     $("out-r-track").textContent = `${tr.r_track_eff_km.toFixed(1)} km (${tr.sensor_type})`;
-    $("out-t-handoff").textContent = result.has_coverage_gap ? "—" : formatHeroTime(tr.t_handoff_s);
+    $("out-t-handoff").textContent = result.has_coverage_gap
+      ? "—"
+      : `${formatHeroTime(tr.t_handoff_s)} / ${formatHeroTime(tr.t_max_handoff_s)}`;
+
+    const commsEl = $("out-comms-status");
+    if (commsEl) {
+      if (tr.uuv_comms_linked !== null) {
+        commsEl.textContent = tr.uuv_comms_linked
+          ? `UUV LINKED (R ${tr.r_comms_km.toFixed(0)} km)`
+          : `UUV SURF/±${result.inputs.heading_uncertainty_deg.toFixed(0)}°`;
+      } else if (eff.loiter_comms_linked !== null) {
+        commsEl.textContent = eff.loiter_comms_linked
+          ? `LOIT LINKED (R ${eff.r_comms_km.toFixed(0)} km)`
+          : `LOIT UNCOUPLED (±${result.inputs.heading_uncertainty_deg.toFixed(0)}°)`;
+      } else {
+        commsEl.textContent = `Direct C2 (ψ ${psi > 0 ? "+" : ""}${psi.toFixed(0)}°)`;
+      }
+    }
 
     const s2Note = $("out-stage2-note");
     if (tr.stage2_note) {
@@ -728,6 +787,18 @@
 
   for (const cfg of Object.values(GLOBAL_SLIDERS)) {
     cfg.input.addEventListener("input", scheduleEvaluation);
+  }
+
+  // [ASM-030] One-click random post-exit heading sampler within [-Δψ, +Δψ]
+  const btnRandHeading = $("btn-randomize-heading");
+  if (btnRandHeading) {
+    btnRandHeading.addEventListener("click", () => {
+      const delta = Math.max(0, Number(GLOBAL_SLIDERS.heading_uncertainty_deg.input.value));
+      const sampled = delta > 0 ? Math.round((Math.random() * 2 - 1) * delta) : 0;
+      GLOBAL_SLIDERS.sub_exit_heading_deg.input.value = String(sampled);
+      updateGlobalLabels();
+      evaluateCurrentInputs();
+    });
   }
 
   $("btn-mode-quiet").addEventListener("click", () => {

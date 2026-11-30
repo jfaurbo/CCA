@@ -64,7 +64,7 @@ class TestBarrierAPI(unittest.TestCase):
     def test_health_endpoint(self) -> None:
         status, body = _asgi_request("GET", "/api/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body), {"status": "ok", "stage": "1c"})
+        self.assertEqual(json.loads(body), {"status": "ok", "stage": "1c.1"})
 
     def test_config_endpoint_returns_schema_and_initial_result(self) -> None:
         status, body = _asgi_request("GET", "/api/config")
@@ -75,12 +75,14 @@ class TestBarrierAPI(unittest.TestCase):
         self.assertEqual(len(data["schema"]["archetypes"]), 6)
         self.assertEqual(len(data["schema"]["effectors"]), 4)
         self.assertEqual(data["initial_result"]["simulated_picket_nodes"], 2)
+        self.assertIn("sub_trajectory", data["initial_result"])
+        self.assertGreaterEqual(len(data["initial_result"]["sub_trajectory"]), 4)
         self.assertIn("effector", data["initial_result"])
         self.assertEqual(data["initial_result"]["effector"]["outcome"]["status"], "NEUTRALIZED")
         self.assertNotIn("total_barrier_cost_usd", data["initial_result"])
         self.assertNotIn("tracking_cost_usd", data["initial_result"]["tracking"])
 
-    def test_evaluate_endpoint_spacing_clamping_gap_and_sprint(self) -> None:
+    def test_evaluate_endpoint_spacing_clamping_gap_heading_and_comms(self) -> None:
         # Coverage gap
         status, body = _asgi_request(
             "POST",
@@ -104,23 +106,30 @@ class TestBarrierAPI(unittest.TestCase):
         self.assertTrue(clamp_data["min_spacing_clamped"])
         self.assertAlmostEqual(clamp_data["d_km"], 6.75, places=4)
 
-        # Sprint + UUV tapered field + Loitering munition field
+        # Sprint + UUV tapered field (R_comms) + Loitering munition field + Angled post-exit heading ψ=+18°
         status, body = _asgi_request(
             "POST",
             "/api/evaluate",
             json_body={
                 "sub_speed_mode": "sprint",
                 "v_sprint_sub_knots": 25.0,
+                "heading_uncertainty_deg": 20.0,
+                "sub_exit_heading_deg": 18.0,
                 "tracker_archetype": "uuv_relay_field",
+                "tracker_r_comms_km": 18.0,
                 "effector_archetype": "loitering_munition",
+                "effector_r_comms_km": 18.0,
             },
         )
         self.assertEqual(status, 200)
         sprint_data = json.loads(body)
         self.assertEqual(sprint_data["sub_speed_mode"], "sprint")
+        self.assertGreater(sprint_data["acoustic_multiplier"], 1.5)
         self.assertTrue(sprint_data["tracking"]["feasible"])
+        self.assertTrue(sprint_data["tracking"]["uuv_comms_linked"])
         self.assertFalse(sprint_data["tracking"]["archetype_feasibility"]["usv"]["feasible"])
         self.assertEqual(sprint_data["effector"]["outcome"]["status"], "NEUTRALIZED")
+        self.assertGreater(sprint_data["sub_trajectory"][-1]["x_km"], 1.0)
         self.assertGreater(
             sprint_data["effector"]["loiter_tier_counts"][0],
             sprint_data["effector"]["loiter_tier_counts"][-1],

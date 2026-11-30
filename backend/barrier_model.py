@@ -1,8 +1,9 @@
 """First-principles passive detection barrier & timeline calculation engine.
 
 Pure Python calculation module with zero web/HTTP dependencies.
-Simulates the canonical 2-sensor picket unit cell (P-01, P-02) separated by
-spacing d [ASM-017], with cost calculations deferred to Stage 2+ [ASM-007].
+- Canonical 2-sensor picket unit cell (P-01, P-02) separated by d [ASM-017].
+- Continuous submarine cavitation acoustic scaling above 13 kt [ASM-009].
+- Supports deterministic post-exit submarine heading ψ ∈ [-Δψ, +Δψ] [ASM-030].
 """
 
 from __future__ import annotations
@@ -18,37 +19,40 @@ from backend.assumptions import (
     DEFAULT_ARRAY_LENGTH_M,
     DEFAULT_CORRIDOR_WIDTH_KM,
     DEFAULT_ETA,
-    DEFAULT_K_ACOUSTIC_SPRINT,
+    DEFAULT_HEADING_UNCERTAINTY_DEG,
     DEFAULT_L_BASE_M,
     DEFAULT_PICKET_SPACING_KM,
     DEFAULT_R_BASE_KM,
+    DEFAULT_SUB_EXIT_HEADING_DEG,
     DEFAULT_TRANSIT_DEPTH_KM,
     DEFAULT_V_QUIET_KNOTS,
     DEFAULT_V_SPRINT_SUB_KNOTS,
     GAP_SPACING_TO_REFF_RATIO,
     KNOTS_TO_KMH,
     MIN_SPACING_TO_REFF_RATIO,
+    compute_sub_acoustic_multiplier,
 )
 
 
 @dataclass(frozen=True)
 class BarrierInput:
-    """Deterministic Stage 1a/1b barrier input snapshot (canonical 2-sensor unit cell)."""
+    """Deterministic canonical 2-sensor barrier input snapshot."""
 
-    corridor_width_km: float = DEFAULT_CORRIDOR_WIDTH_KM.value  # [ASM-017] Corridor sizing reference
-    transit_depth_km: float = DEFAULT_TRANSIT_DEPTH_KM.value  # [ASM-019] Visualization horizon
-    picket_spacing_km: float = DEFAULT_PICKET_SPACING_KM.value  # [ASM-017] Spacing d between P-01 & P-02
+    corridor_width_km: float = DEFAULT_CORRIDOR_WIDTH_KM.value  # [ASM-017]
+    transit_depth_km: float = DEFAULT_TRANSIT_DEPTH_KM.value  # [ASM-019]
+    picket_spacing_km: float = DEFAULT_PICKET_SPACING_KM.value  # [ASM-017]
     array_length_m: float = DEFAULT_ARRAY_LENGTH_M.value  # [ASM-003]
     eta: float = DEFAULT_ETA.value  # [ASM-005]
     v_quiet_knots: float = DEFAULT_V_QUIET_KNOTS.value  # [SIMP-001]
-    # [ASM-003] Passive array scaling constants
-    r_base_km: float = DEFAULT_R_BASE_KM.value
-    l_base_m: float = DEFAULT_L_BASE_M.value
-    alpha: float = DEFAULT_ALPHA.value
-    # [ASM-009] Stage 1b Submarine Speed Toggle ("quiet" | "sprint")
+    r_base_km: float = DEFAULT_R_BASE_KM.value  # [ASM-003]
+    l_base_m: float = DEFAULT_L_BASE_M.value  # [ASM-003]
+    alpha: float = DEFAULT_ALPHA.value  # [ASM-003]
+    # [ASM-009] Submarine Speed Toggle ("quiet" | "sprint") & evasive sprint speed
     sub_speed_mode: str = "quiet"
     v_sprint_sub_knots: float = DEFAULT_V_SPRINT_SUB_KNOTS.value
-    k_acoustic_sprint: float = DEFAULT_K_ACOUSTIC_SPRINT.value
+    # [ASM-030] Post-exit submarine heading & uncertainty cone
+    heading_uncertainty_deg: float = DEFAULT_HEADING_UNCERTAINTY_DEG.value
+    sub_exit_heading_deg: float = DEFAULT_SUB_EXIT_HEADING_DEG.value
 
 
 @dataclass(frozen=True)
@@ -95,8 +99,11 @@ class TimelineSpec:
     y_entry_km: float
     y_exit_km: float
     y_end_km: float
+    sub_exit_heading_deg: float
+    heading_uncertainty_deg: float
     v_km_h: float
     v_km_s: float
+    v_evade_km_s: float
     t_start_s: float
     t_entry_s: float
     t_exit_s: float
@@ -111,9 +118,9 @@ class BarrierResult:
     """Complete canonical 2-sensor passive barrier physics, geometry, and timeline output."""
 
     inputs: BarrierInput
-    # Speed mode & acoustic factor [SIMP-001, ASM-009]
     sub_speed_mode: str
     v_sub_knots: float
+    v_evade_knots: float
     acoustic_multiplier: float
     # Detection physics
     r_nom_km: float
@@ -135,9 +142,7 @@ class BarrierResult:
     has_coverage_gap: bool
     nodes: list[NodePosition]
     overlap_lenses: list[OverlapLens]
-    # Timeline
     timeline: TimelineSpec
-    # Diagnostics
     warnings: list[ModelWarning]
 
     def to_dict(self) -> dict[str, Any]:
@@ -173,6 +178,48 @@ def compute_worst_case_chord_km(r_eff_km: float, spacing_km: float) -> float:
     return 2.0 * math.sqrt(max(0.0, radicand))
 
 
+def sub_position_at_time(
+    barrier: BarrierResult,
+    t_s: float,
+    t_evade_start_s: float | None = None,
+) -> tuple[float, float]:
+    """Closed-form O(1) submarine (x_km, y_km) with post-exit heading ψ and evasive sprint [ASM-009, ASM-030].
+
+    - For t <= t_exp: moves straight South along x = 0 at v_sub (or v_evade if locked inside barrier).
+    - For t > t_exp: veers to post-exit heading ψ (radians from South) at v_sub (or v_evade once locked).
+    """
+    tl = barrier.timeline
+    v0 = tl.v_km_s
+    ve = tl.v_evade_km_s if t_evade_start_s is not None else v0
+    psi_rad = math.radians(tl.sub_exit_heading_deg)
+    sin_p = math.sin(psi_rad)
+    cos_p = math.cos(psi_rad)
+
+    if t_s <= tl.t_exp_s:
+        # Straight South prior to/inside barrier
+        if t_evade_start_s is not None and t_s > t_evade_start_s:
+            y = tl.y_entry_km + v0 * t_evade_start_s + ve * (t_s - t_evade_start_s)
+        else:
+            y = tl.y_entry_km + v0 * t_s
+        return (tl.x_track_km, y)
+
+    # Position at t = t_exp (exit point)
+    if t_evade_start_s is not None and tl.t_exp_s > t_evade_start_s:
+        y_at_exit = tl.y_entry_km + v0 * t_evade_start_s + ve * (tl.t_exp_s - t_evade_start_s)
+    else:
+        y_at_exit = tl.y_exit_km
+
+    # Distance traveled after t_exp along heading ψ
+    if t_evade_start_s is None or t_s <= t_evade_start_s:
+        dist_post = v0 * (t_s - tl.t_exp_s)
+    elif t_evade_start_s <= tl.t_exp_s:
+        dist_post = ve * (t_s - tl.t_exp_s)
+    else:
+        dist_post = v0 * (t_evade_start_s - tl.t_exp_s) + ve * (t_s - t_evade_start_s)
+
+    return (tl.x_track_km + dist_post * sin_p, y_at_exit + dist_post * cos_p)
+
+
 def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
     """Evaluate the canonical 2-sensor passive barrier physics and timeline model."""
     if inputs.corridor_width_km <= 0.0:
@@ -188,13 +235,12 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
 
     warnings: list[ModelWarning] = []
 
-    # 0. Active submarine speed & passive acoustic multiplier [SIMP-001, ASM-009]
-    if inputs.sub_speed_mode == "sprint":
-        v_sub_knots = inputs.v_sprint_sub_knots  # [ASM-009]
-        acoustic_multiplier = inputs.k_acoustic_sprint  # [ASM-009]
-    else:
-        v_sub_knots = inputs.v_quiet_knots  # [SIMP-001]
-        acoustic_multiplier = 1.0  # [ASM-009]
+    # 0. Active submarine speed & continuous cavitation acoustic curve [SIMP-001, ASM-009]
+    v_sub_knots = (
+        inputs.v_sprint_sub_knots if inputs.sub_speed_mode == "sprint" else inputs.v_quiet_knots
+    )
+    v_evade_knots = max(v_sub_knots, inputs.v_sprint_sub_knots)
+    acoustic_multiplier = compute_sub_acoustic_multiplier(v_sub_knots)  # [ASM-009]
 
     # 1. Detection range physics [ASM-003, ASM-004, ASM-005, ASM-009]
     r_nom_quiet_km = compute_nominal_range_km(
@@ -244,7 +290,6 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
         )
 
     # 3. Canonical 2-sensor picket placement centered at x = 0 [ASM-017]
-    # Picket sits at 35% of transit depth D so downstream water provides generous tracking space
     d_box_km = inputs.transit_depth_km
     y_picket_km = 0.35 * d_box_km
     nodes = [
@@ -268,10 +313,11 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
             )
         )
 
-    # 4. Worst-case saddle crossing timeline anchored at t = 0 [ASM-006, SIMP-001, ASM-009]
+    # 4. Worst-case saddle crossing timeline anchored at t = 0
     x_track_km = 0.0
     v_km_h = v_sub_knots * KNOTS_TO_KMH
     v_km_s = v_km_h / 3600.0
+    v_evade_km_s = (v_evade_knots * KNOTS_TO_KMH) / 3600.0
     t_exp_s = delta_x_min_km / v_km_s
     t_exp_min = t_exp_s / 60.0
     t_exp_hours = t_exp_s / 3600.0
@@ -290,7 +336,8 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
     t_start_s = (y_start_km - y_entry_km) / v_km_s
     t_entry_s = 0.0
     t_exit_s = t_exp_s
-    t_end_s = (y_end_km - y_entry_km) / v_km_s
+    cos_p = max(0.5, math.cos(math.radians(inputs.sub_exit_heading_deg)))
+    t_end_s = t_exp_s + max(0.0, (y_end_km - y_exit_km) / (v_km_s * cos_p))
 
     timeline = TimelineSpec(
         x_track_km=x_track_km,
@@ -301,8 +348,11 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
         y_entry_km=y_entry_km,
         y_exit_km=y_exit_km,
         y_end_km=y_end_km,
+        sub_exit_heading_deg=inputs.sub_exit_heading_deg,
+        heading_uncertainty_deg=inputs.heading_uncertainty_deg,
         v_km_h=v_km_h,
         v_km_s=v_km_s,
+        v_evade_km_s=v_evade_km_s,
         t_start_s=t_start_s,
         t_entry_s=t_entry_s,
         t_exit_s=t_exit_s,
@@ -312,7 +362,6 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
         t_exp_hours=t_exp_hours,
     )
 
-    # Calculated corridor-scale picket count for outputs [ASM-017]
     equivalent_corridor_nodes = max(2, int(math.ceil(inputs.corridor_width_km / d_km)))
     total_corridor_array_length_m = equivalent_corridor_nodes * inputs.array_length_m
 
@@ -320,11 +369,12 @@ def evaluate_barrier(inputs: BarrierInput) -> BarrierResult:
         inputs=inputs,
         sub_speed_mode=inputs.sub_speed_mode,
         v_sub_knots=v_sub_knots,
+        v_evade_knots=v_evade_knots,
         acoustic_multiplier=acoustic_multiplier,
         r_nom_km=r_nom_km,
         r_eff_km=r_eff_km,
-        pd_inside=COOKIE_CUTTER_PD_INSIDE,  # [ASM-004]
-        pd_outside=COOKIE_CUTTER_PD_OUTSIDE,  # [ASM-004]
+        pd_inside=COOKIE_CUTTER_PD_INSIDE,
+        pd_outside=COOKIE_CUTTER_PD_OUTSIDE,
         array_gain_delta_db=array_gain_delta_db,
         simulated_picket_nodes=2,
         equivalent_corridor_nodes=equivalent_corridor_nodes,
@@ -348,7 +398,7 @@ def submarine_state_at_time(result: BarrierResult, t_s: float) -> dict[str, Any]
     """Compute submarine position and cookie-cutter detection state at simulation time t_s."""
     tl = result.timeline
     clamped_t = max(tl.t_start_s, min(tl.t_end_s, t_s))
-    y_km = tl.y_entry_km + (tl.v_km_s * clamped_t)
+    x_km, y_km = sub_position_at_time(result, clamped_t)
 
     if result.delta_x_min_km <= 0.0:
         detected = False
@@ -373,7 +423,7 @@ def submarine_state_at_time(result: BarrierResult, t_s: float) -> dict[str, Any]
 
     return {
         "t_s": clamped_t,
-        "x_km": tl.x_track_km,
+        "x_km": x_km,
         "y_km": y_km,
         "detected": detected,
         "status": status,

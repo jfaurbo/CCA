@@ -127,6 +127,12 @@
         }
       }
 
+      for (const pt of result.sub_trajectory || []) {
+        halfX = Math.max(halfX, Math.abs(pt.x_km) + 12);
+        maxY = Math.max(maxY, pt.y_km + 6);
+        minY = Math.min(minY, pt.y_km - 6);
+      }
+
       // Keep bounds tight and well-proportioned so map expands to fill screen
       halfX = Math.min(halfX, 110);
       return {
@@ -538,11 +544,11 @@
       }
     }
 
-    /* ---------------- Layer 3: Worst-Case Saddle Crossing Chord Δx_min ---------------- */
+    /* ---------------- Layer 3: Worst-Case Saddle Crossing Chord Δx_min & Heading Cone ---------------- */
     _renderWorstCaseChord(ctx) {
       const tl = this.result.timeline;
       const pTop = this.worldToScreen(tl.x_track_km, tl.y_start_km);
-      const pBot = this.worldToScreen(tl.x_track_km, tl.y_end_km);
+      const pExitRef = this.worldToScreen(tl.x_track_km, tl.y_exit_km);
 
       ctx.save();
       ctx.setLineDash([4, 6]);
@@ -550,7 +556,47 @@
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(pTop.x, pTop.y);
-      ctx.lineTo(pBot.x, pBot.y);
+      ctx.lineTo(pExitRef.x, pExitRef.y);
+      ctx.stroke();
+
+      // [ASM-030] Subtle post-exit heading uncertainty cone (±Δψ) & actual post-exit ray (ψ)
+      const dyPost = Math.max(8, tl.y_end_km - tl.y_exit_km);
+      const deltaDeg = tl.heading_uncertainty_deg || 0;
+      if (deltaDeg > 0.5) {
+        const rad = (deltaDeg * Math.PI) / 180;
+        const dxCone = dyPost * Math.tan(rad);
+        const pConeL = this.worldToScreen(tl.x_track_km - dxCone, tl.y_end_km);
+        const pConeR = this.worldToScreen(tl.x_track_km + dxCone, tl.y_end_km);
+
+        ctx.save();
+        ctx.fillStyle = "rgba(148, 163, 184, 0.045)";
+        ctx.beginPath();
+        ctx.moveTo(pExitRef.x, pExitRef.y);
+        ctx.lineTo(pConeL.x, pConeL.y);
+        ctx.lineTo(pConeR.x, pConeR.y);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.setLineDash([3, 6]);
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pExitRef.x, pExitRef.y);
+        ctx.lineTo(pConeL.x, pConeL.y);
+        ctx.moveTo(pExitRef.x, pExitRef.y);
+        ctx.lineTo(pConeR.x, pConeR.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const psiRad = ((tl.sub_exit_heading_deg || 0) * Math.PI) / 180;
+      const pRayEnd = this.worldToScreen(
+        tl.x_track_km + dyPost * Math.tan(psiRad),
+        tl.y_end_km
+      );
+      ctx.beginPath();
+      ctx.moveTo(pExitRef.x, pExitRef.y);
+      ctx.lineTo(pRayEnd.x, pRayEnd.y);
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -672,15 +718,13 @@
       ctx.restore();
     }
 
-    /* ---------------- Layer 6: Animated Yasen-M Submarine, Travel Path & Offset Nameplate ---------------- */
+    /* ---------------- Layer 6: Animated Yasen-M Submarine, Angled Travel Path & Offset Nameplate ---------------- */
     _renderSubmarineTrack(ctx) {
       if (!this.subState) return;
       const tl = this.result.timeline;
-      const subX = this.subState.x_km;
-      const subY = this.subState.y_km;
-      const detected = this.subState.detected;
       const tr = this.result.tracking || null;
       const eff = this.result.effector || null;
+      const detected = this.subState.detected;
       const neutralized = Boolean(
         eff &&
           eff.outcome &&
@@ -688,7 +732,10 @@
           eff.engagement_band &&
           this.subState.t_s >= eff.engagement_band.t_neutralized_s
       );
-      const effectiveSubY = neutralized ? eff.engagement_band.y_end_km : subY;
+      const effectiveT = neutralized ? eff.engagement_band.t_neutralized_s : this.subState.t_s;
+      const effectiveSubX = neutralized ? eff.engagement_band.x_end_km : this.subState.x_km;
+      const effectiveSubY = neutralized ? eff.engagement_band.y_end_km : this.subState.y_km;
+      const headingDeg = effectiveT > tl.t_exp_s ? (tl.sub_exit_heading_deg || 0) : 0;
       const trackerLocked = Boolean(
         !neutralized &&
           tr &&
@@ -697,31 +744,41 @@
           effectiveSubY <= tr.y_horizon_end_km + 0.5
       );
 
-      const pSub = this.worldToScreen(subX, effectiveSubY);
+      const pSub = this.worldToScreen(effectiveSubX, effectiveSubY);
 
       ctx.save();
 
-      // 6a. Full transparent travel path from t_start up to effectiveSubY (desaturated outside active detection)
-      const pStart = this.worldToScreen(subX, tl.y_start_km);
-      if (effectiveSubY > tl.y_start_km) {
-        // Base historical travel ribbon (transparent)
-        ctx.strokeStyle = "rgba(148, 184, 218, 0.24)";
+      // 6a. Piecewise transparent travel path following backend sub_trajectory (bends cleanly at t_exp by ψ!)
+      const traj = this.result.sub_trajectory || [];
+      if (traj.length >= 2 && effectiveT > traj[0].t_s) {
+        ctx.strokeStyle = "rgba(148, 184, 218, 0.28)";
         ctx.lineWidth = 4;
         ctx.lineCap = "round";
+        ctx.lineJoin = "round";
         ctx.beginPath();
-        ctx.moveTo(pStart.x, pStart.y);
-        ctx.lineTo(pSub.x, pSub.y);
+        const p0 = this.worldToScreen(traj[0].x_km, traj[0].y_km);
+        ctx.moveTo(p0.x, p0.y);
+        for (let i = 1; i < traj.length; i++) {
+          if (traj[i].t_s <= effectiveT) {
+            const pt = this.worldToScreen(traj[i].x_km, traj[i].y_km);
+            ctx.lineTo(pt.x, pt.y);
+          } else {
+            ctx.lineTo(pSub.x, pSub.y);
+            break;
+          }
+        }
         ctx.stroke();
 
-        // Highlight active barrier-detected chord portion already traversed
-        if (this.result.delta_x_min_km > 0 && effectiveSubY > tl.y_entry_km) {
+        // Highlight active barrier-detected chord portion already traversed (straight South x=0)
+        if (this.result.delta_x_min_km > 0 && effectiveT > 0) {
           const detEndY = Math.min(effectiveSubY, tl.y_exit_km);
           if (detEndY > tl.y_entry_km) {
-            const pA = this.worldToScreen(subX, tl.y_entry_km);
-            const pB = this.worldToScreen(subX, detEndY);
-            ctx.strokeStyle = detected && !neutralized
-              ? "rgba(255, 107, 107, 0.52)"
-              : "rgba(148, 163, 184, 0.34)"; // Desaturates after exiting barrier or neutralization
+            const pA = this.worldToScreen(tl.x_track_km, tl.y_entry_km);
+            const pB = this.worldToScreen(tl.x_track_km, detEndY);
+            ctx.strokeStyle =
+              detected && !neutralized
+                ? "rgba(255, 107, 107, 0.52)"
+                : "rgba(148, 163, 184, 0.34)";
             ctx.lineWidth = 4.5;
             ctx.beginPath();
             ctx.moveTo(pA.x, pA.y);
@@ -735,7 +792,7 @@
       if (detected && !neutralized) {
         const rEff = this.result.r_eff_km;
         for (const node of this.result.nodes) {
-          const distKm = Math.hypot(node.x_km - subX, node.y_km - effectiveSubY);
+          const distKm = Math.hypot(node.x_km - effectiveSubX, node.y_km - effectiveSubY);
           if (distKm <= rEff + 1e-4) {
             const pNode = this.worldToScreen(node.x_km, node.y_km);
             ctx.save();
@@ -767,27 +824,28 @@
         ctx.stroke();
       }
 
-      // 6c. Crisp top-down Yasen-M silhouette (desaturated when neutralized)
+      // 6c. Crisp top-down Yasen-M silhouette rotated along post-exit heading ψ
       this._drawYasenMIcon(
         ctx,
         pSub.x,
         pSub.y,
         detected && !neutralized,
         trackerLocked,
-        neutralized ? "CONTACT_LOST" : this.subState.status
+        neutralized ? "CONTACT_LOST" : this.subState.status,
+        headingDeg
       );
 
       // 6d. Strictly offset nameplate (left edge >= 24px right of submarine center — NEVER covers icon!)
       const statusTextMap = {
         PRE_ENTRY: "YASEN-M · UNDETECTED",
         DETECTED: "YASEN-M · BARRIER DETECT",
-        CONTACT_LOST: "YASEN-M · CONTACT LOST",
+        CONTACT_LOST: "YASEN-M · POST-EXIT",
         BYPASSED: "YASEN-M · BYPASSED (GAP)",
       };
       const tagText = neutralized
         ? "YASEN-M · NEUTRALIZED"
         : trackerLocked
-        ? "YASEN-M · TRACKER LOCKED"
+        ? `YASEN-M · EVADING ${Math.round(this.subState.speed_knots || this.result.v_evade_knots)} KT`
         : statusTextMap[this.subState.status] || "YASEN-M";
       const bg = neutralized
         ? "rgba(67, 20, 7, 0.90)"
@@ -807,17 +865,18 @@
         ? "#ff5c5c"
         : "rgba(148, 163, 184, 0.45)";
 
-      const pPicketY = this.worldToScreen(subX, tl.y_picket_km).y;
+      const pPicketY = this.worldToScreen(effectiveSubX, tl.y_picket_km).y;
       const nearPicket = Math.abs(pSub.y - pPicketY) < 22;
       const pillY = nearPicket ? pSub.y - 22 : pSub.y;
 
       this.drawPillOffset(ctx, pSub.x, pillY, "right", 24, tagText, bg, fg, border, true, pSub.x + 8, pSub.y);
 
+      const psiLabel = tl.sub_exit_heading_deg ? ` · ψ ${tl.sub_exit_heading_deg > 0 ? "+" : ""}${tl.sub_exit_heading_deg}°` : "";
       this.registerHitTarget({
         type: "threat",
         id: "yasen_m",
         label: "Yasen-M (Project 885M SSGN)",
-        sublabel: `${this.result.sub_speed_mode.toUpperCase()} · ${this.result.v_sub_knots.toFixed(1)} kt`,
+        sublabel: `${this.result.sub_speed_mode.toUpperCase()} · ${this.result.v_sub_knots.toFixed(1)} kt (evade ${this.result.v_evade_knots.toFixed(0)} kt)${psiLabel}`,
         x: pSub.x,
         y: pSub.y,
         r: 20,
@@ -827,9 +886,13 @@
       ctx.restore();
     }
 
-    _drawYasenMIcon(ctx, cx, cy, detected, trackerLocked, status) {
+    _drawYasenMIcon(ctx, cx, cy, detected, trackerLocked, status, headingDeg = 0) {
       ctx.save();
       ctx.translate(cx, cy);
+      // Screen +x is East, +y is South; bow points to (0, +14), so rotate by -headingRad for (+sin ψ, +cos ψ)
+      if (headingDeg) {
+        ctx.rotate((-headingDeg * Math.PI) / 180);
+      }
 
       const hullFill = trackerLocked
         ? "#34d399"

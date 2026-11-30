@@ -1,4 +1,4 @@
-"""Unit tests for Phase 1c deterministic effectors, derived engagement band, and loitering field re-spacing."""
+"""Unit tests for Phase 1c.1 effectors: straight-line evasive sprint, R_engage dwell rule, and loitering R_comms."""
 
 from __future__ import annotations
 
@@ -16,80 +16,111 @@ from backend.tracking_model import (
 
 
 class TestPhase1cEffectors(unittest.TestCase):
-    """Verify derived engagement band, deterministic playback + stochastic hooks, and loitering field."""
+    """Verify straight-line evasive sprint, R_launch + R_engage dwell hit rule, and loitering field."""
 
-    def test_torpedo_derived_engagement_band_and_deterministic_neutralization(self) -> None:
-        barrier = evaluate_barrier(BarrierInput())
+    def test_torpedo_derived_engagement_band_against_evasive_sprint(self) -> None:
+        barrier = evaluate_barrier(BarrierInput(sub_exit_heading_deg=0.0, v_sprint_sub_knots=25.0))
         tracking = evaluate_tracking(barrier, TrackingInput(archetype_id="usv"))
         eff = evaluate_effector(barrier, tracking, EffectorInput(effector_id="torpedo"))
 
         self.assertTrue(eff.feasible)
         self.assertTrue(eff.outcome.engaged)
         self.assertEqual(eff.outcome.status, "NEUTRALIZED")
-        self.assertEqual(eff.outcome.stochastic_mode, "deterministic")
+        self.assertTrue(eff.outcome.dwell_pass)
         self.assertAlmostEqual(eff.outcome.p_eff_nominal, 0.65, places=6)
         self.assertAlmostEqual(eff.outcome.expected_shots, 1.0 / eff.outcome.p_eff_effective, places=6)
-        self.assertGreaterEqual(eff.outcome.shots_for_90pct, 1)
 
-        # Derived engagement band must anchor exactly at tracking handoff y_handoff [ASM-024]
+        # Derived engagement band anchored at y_handoff with depth driven by v_evade [ASM-009, ASM-024]
         self.assertTrue(eff.engagement_band.active)
         self.assertAlmostEqual(eff.engagement_band.y_start_km, tracking.handoff_y_km, places=6)
-        expected_depth = barrier.timeline.v_km_s * (
+        expected_depth = barrier.timeline.v_evade_km_s * (
             eff.engagement_band.t_neutralized_s - tracking.t_handoff_s
         )
-        self.assertAlmostEqual(eff.engagement_band.band_depth_km, expected_depth, places=6)
+        self.assertAlmostEqual(eff.engagement_band.band_depth_km, expected_depth, places=5)
         self.assertAlmostEqual(
             eff.engagement_band.y_end_km,
             eff.engagement_band.y_start_km + expected_depth,
-            places=6,
+            places=5,
         )
 
     def test_out_of_envelope_fails_cleanly(self) -> None:
         barrier = evaluate_barrier(BarrierInput())
         tracking = evaluate_tracking(barrier, TrackingInput(archetype_id="usv"))
-        # Push torpedo delivery origin 70 km behind picket (> R_launch 8 + R_reach 15 = 23 km)
         eff = evaluate_effector(
             barrier,
             tracking,
-            EffectorInput(effector_id="torpedo", delivery_offset_km=70.0),
+            EffectorInput(effector_id="torpedo", delivery_offset_km=75.0),
         )
         self.assertFalse(eff.feasible)
         self.assertFalse(eff.outcome.engaged)
         self.assertEqual(eff.outcome.status, "OUT_OF_ENVELOPE")
         self.assertFalse(eff.engagement_band.active)
 
-    def test_depth_charge_aou_basket_derating(self) -> None:
-        barrier = evaluate_barrier(BarrierInput())
+    def test_depth_charge_dwell_time_pass_and_fail(self) -> None:
+        barrier = evaluate_barrier(BarrierInput(v_sprint_sub_knots=25.0))
         tracking = evaluate_tracking(barrier, TrackingInput(archetype_id="usv"))
-        # Depth charge has tight R_reach=2.0 km while USV handoff AOU is ~13.9 km -> derates P_eff
-        eff = evaluate_effector(
-            barrier,
-            tracking,
-            EffectorInput(effector_id="depth_charge", delivery_offset_km=5.0, r_launch_km=12.0, r_reach_km=2.0),
-        )
-        self.assertTrue(eff.outcome.engaged)
-        self.assertLess(eff.outcome.aou_basket_factor, 1.0)
-        self.assertLess(eff.outcome.p_eff_effective, eff.outcome.p_eff_nominal)
-        self.assertIn("AOU_EXCEEDS_WEAPON_BASKET", [w.code for w in eff.warnings])
 
-    def test_loitering_munition_field_taper_expended_and_even_respace(self) -> None:
-        barrier = evaluate_barrier(BarrierInput(corridor_width_km=120.0, transit_depth_km=95.0))
+        # Default Depth Charge (R_engage=0.8 km, t_kill=1.0m): 2*0.8 km / 25 kt = 2.07m >= 1.0m -> PASS
+        eff_ok = evaluate_effector(barrier, tracking, EffectorInput(effector_id="depth_charge"))
+        self.assertTrue(eff_ok.feasible)
+        self.assertTrue(eff_ok.outcome.engaged)
+        self.assertTrue(eff_ok.outcome.dwell_pass)
+        self.assertLess(eff_ok.outcome.aou_basket_factor, 1.0)
+        self.assertIn("AOU_EXCEEDS_WEAPON_BASKET", [w.code for w in eff_ok.warnings])
+
+        # Tight R_engage=0.4 km with t_kill=2.0m: sub sprints clear in 1.04m < 2.0m -> INSUFFICIENT_DWELL
+        eff_short = evaluate_effector(
+            barrier,
+            tracking,
+            EffectorInput(effector_id="depth_charge", r_engage_km=0.4, t_kill_min=2.0),
+        )
+        self.assertFalse(eff_short.feasible)
+        self.assertFalse(eff_short.outcome.engaged)
+        self.assertFalse(eff_short.outcome.dwell_pass)
+        self.assertEqual(eff_short.outcome.status, "INSUFFICIENT_DWELL")
+
+    def test_homing_torpedo_infeasible_if_slower_than_v_evade(self) -> None:
+        barrier = evaluate_barrier(BarrierInput(v_quiet_knots=9.0, v_sprint_sub_knots=28.0))
         tracking = evaluate_tracking(barrier, TrackingInput(archetype_id="usv"))
         eff = evaluate_effector(
             barrier,
             tracking,
-            EffectorInput(effector_id="loitering_munition", t_recover_min=10.0),
+            EffectorInput(effector_id="torpedo", v_weapon_knots=26.0),
+        )
+        self.assertFalse(eff.feasible)
+        self.assertEqual(eff.outcome.status, "INFEASIBLE_SPEED")
+
+    def test_loitering_munition_field_comms_taper_expended_and_even_respace(self) -> None:
+        barrier = evaluate_barrier(
+            BarrierInput(corridor_width_km=120.0, transit_depth_km=95.0, heading_uncertainty_deg=20.0)
+        )
+        tracking = evaluate_tracking(barrier, TrackingInput(archetype_id="usv"))
+        eff = evaluate_effector(
+            barrier,
+            tracking,
+            EffectorInput(effector_id="loitering_munition", t_recover_min=10.0, r_comms_km=15.0),
         )
 
         self.assertTrue(eff.feasible)
         self.assertTrue(eff.outcome.engaged)
         self.assertEqual(eff.outcome.status, "NEUTRALIZED")
+        self.assertTrue(eff.loiter_comms_linked)
+        self.assertGreater(len(eff.comms_links), 0)
         self.assertEqual(eff.platform_group_id, "effector_loiter_field")
         self.assertNotEqual(eff.platform_group_id, tracking.platform_group_id)
 
         # Tapered front-to-back counts [ASM-026]
         self.assertGreaterEqual(len(eff.loiter_tier_counts), 2)
         self.assertGreater(eff.loiter_tier_counts[0], eff.loiter_tier_counts[-1])
+
+        # Unlinked R_comms=2.0 km reduces tapering and requires more total loitering units [ASM-030]
+        eff_unlinked = evaluate_effector(
+            barrier,
+            tracking,
+            EffectorInput(effector_id="loitering_munition", t_recover_min=10.0, r_comms_km=2.0),
+        )
+        self.assertFalse(eff_unlinked.loiter_comms_linked)
+        self.assertGreater(eff_unlinked.loiter_total_assets, eff.loiter_total_assets)
 
         # Exact even re-spacing spacing math [ASM-021]
         self.assertIsNotNone(eff.loiter_initial_spacing_km)

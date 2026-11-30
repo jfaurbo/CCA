@@ -97,6 +97,32 @@ class TestBarrierPhysics(unittest.TestCase):
         self.assertAlmostEqual(compute_worst_case_chord_km(10.0, 20.0), 0.0, places=9)
         self.assertAlmostEqual(compute_worst_case_chord_km(10.0, 0.0), 20.0, places=9)
 
+    def test_continuous_cavitation_curve_and_angled_evasive_trajectory(self) -> None:
+        from backend.assumptions import compute_sub_acoustic_multiplier
+        from backend.barrier_model import sub_position_at_time
+
+        # Quiet floor <= 13 kt, smooth cavitation above 13 kt, capped at 2.20 [ASM-009]
+        self.assertAlmostEqual(compute_sub_acoustic_multiplier(9.0), 1.0, places=9)
+        self.assertAlmostEqual(compute_sub_acoustic_multiplier(13.0), 1.0, places=9)
+        expected_25 = (25.0 / 13.0) ** 0.85
+        self.assertAlmostEqual(compute_sub_acoustic_multiplier(25.0), expected_25, places=6)
+        self.assertAlmostEqual(compute_sub_acoustic_multiplier(40.0), 2.20, places=6)
+
+        # Post-exit turn ψ = +20° and straight-line evasive sprint on lock [ASM-009, ASM-030]
+        res = evaluate_barrier(BarrierInput(sub_exit_heading_deg=20.0, v_sprint_sub_knots=25.0))
+        t_exp = res.timeline.t_exp_s
+        x_mid, _ = sub_position_at_time(res, t_exp * 0.5)
+        self.assertAlmostEqual(x_mid, 0.0, places=6)
+
+        x_post, y_post = sub_position_at_time(res, t_exp + 600.0, t_evade_start_s=t_exp)
+        expected_dist = res.timeline.v_evade_km_s * 600.0
+        self.assertAlmostEqual(x_post, expected_dist * math.sin(math.radians(20.0)), places=6)
+        self.assertAlmostEqual(
+            y_post,
+            res.timeline.y_exit_km + expected_dist * math.cos(math.radians(20.0)),
+            places=6,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

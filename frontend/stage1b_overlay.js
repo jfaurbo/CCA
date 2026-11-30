@@ -86,14 +86,49 @@
     // 1. Background field nodes (tapered UUV neighbor grid or standby neighbor station)
     _renderFieldNodes(ctx, renderer, tr);
 
+    // 1b. Underwater acoustic comms relay links between UUV tiers [ASM-030]
+    _renderCommsLinks(ctx, renderer, tr.comms_links, tS, hasCue);
+
     // 2. Dropped/splashed static sensors (Sonobuoys & Rocket sensors — desaturate after sub exits!)
     _renderSensorDrops(ctx, renderer, tr, tS, hasCue);
 
-    // 3. Expanding / Locked AOU Ring r_AOU(t) = r_0 + v_sub * t [ASM-011]
+    // 3. Post-Exit Expanding / Locked AOU Ring [ASM-011, ASM-028]
     _renderAouAndHandoff(ctx, renderer, result, tr, tS, hasCue);
 
     // 4. All animated behind-picket vehicles with transparent travel paths & desaturation
     _renderAnimatedVehicles(ctx, renderer, result, tr, tS, hasCue);
+  }
+
+  function _renderCommsLinks(ctx, renderer, links, tS, hasCue) {
+    if (!hasCue || !links || links.length === 0) return;
+    ctx.save();
+    for (const lnk of links) {
+      if (tS < lnk.t_start_s) continue;
+      const active = tS <= lnk.t_end_s;
+      const p1 = renderer.worldToScreen(lnk.from_x_km, lnk.from_y_km);
+      const p2 = renderer.worldToScreen(lnk.to_x_km, lnk.to_y_km);
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = active
+        ? "rgba(56, 189, 248, 0.85)"
+        : "rgba(56, 189, 248, 0.28)";
+      ctx.lineWidth = active ? 2.0 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (active) {
+        const pulse = (renderer.animPhase * 1.4) % 1;
+        const mx = p1.x + (p2.x - p1.x) * pulse;
+        const my = p1.y + (p2.y - p1.y) * pulse;
+        ctx.fillStyle = "#7dd3fc";
+        ctx.beginPath();
+        ctx.arc(mx, my, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
 
   function _renderFieldNodes(ctx, renderer, tr) {
@@ -216,10 +251,13 @@
     if (!tr.vehicles || tr.vehicles.length === 0) return;
 
     const tl = result.timeline;
-    const subY = tl.y_entry_km + tl.v_km_s * tS;
-    const pSub = renderer.worldToScreen(tl.x_track_km, subY);
+    const subX = renderer.subState ? renderer.subState.x_km : tl.x_track_km;
+    const subY = renderer.subState ? renderer.subState.y_km : tl.y_entry_km + tl.v_km_s * tS;
+    const pSub = renderer.worldToScreen(subX, subY);
 
     ctx.save();
+
+    let showedRespacePill = false;
 
     for (const veh of tr.vehicles) {
       const sample = sampleVehicle(veh, tS);
@@ -273,7 +311,8 @@
         ctx.arc(pPeer.x, pPeer.y, isRecovering ? 3.6 : 2.8, 0, Math.PI * 2);
         ctx.fill();
 
-        if (isRecovering && veh.id.endsWith("R1")) {
+        if (isRecovering && !showedRespacePill && veh.id.endsWith("R1")) {
+          showedRespacePill = true;
           renderer.drawPillOffset(
             ctx,
             pPeer.x,
@@ -505,17 +544,31 @@
     if (!hasCue || tS < 0) return;
 
     const tl = result.timeline;
-    const pDatum = renderer.worldToScreen(tl.x_track_km, tl.y_entry_km);
-
+    const subState = renderer.subState;
     const aouLocked = tr.handoff_pass && tS >= tr.t_handoff_s;
-    const aouKm = aouLocked
-      ? tr.r_aou_at_handoff_km
-      : tr.r0_aou_km + tl.v_km_s * tS;
+    const inBarrier = tS <= tl.t_exp_s;
+
+    let aouKm = tr.r0_aou_km;
+    let centerX = subState ? subState.x_km : tl.x_track_km;
+    let centerY = subState ? subState.y_km : tl.y_entry_km;
+
+    if (aouLocked) {
+      aouKm = tr.r_aou_at_handoff_km;
+      centerX = tr.handoff_x_km;
+      centerY = tr.handoff_y_km;
+    } else if (!inBarrier) {
+      // [ASM-011] Post-exit AOU expands linearly from barrier exit datum (0, y_exit)
+      aouKm = tr.r0_aou_km + tl.v_km_s * (tS - tl.t_exp_s);
+      centerX = tl.x_track_km;
+      centerY = tl.y_exit_km;
+    }
+
+    const pCenter = renderer.worldToScreen(centerX, centerY);
     const aouPx = aouKm * renderer.scale;
 
     ctx.save();
     ctx.beginPath();
-    ctx.arc(pDatum.x, pDatum.y, aouPx, 0, Math.PI * 2);
+    ctx.arc(pCenter.x, pCenter.y, aouPx, 0, Math.PI * 2);
 
     if (aouLocked) {
       ctx.setLineDash([4, 5]);
@@ -524,29 +577,36 @@
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
-      const failedNow = !tr.handoff_pass && tS > tl.t_exp_s;
+      const failedNow = !tr.handoff_pass && tS > tr.t_max_handoff_s;
       ctx.fillStyle = failedNow
         ? "rgba(244, 63, 94, 0.08)"
-        : "rgba(251, 191, 36, 0.08)";
+        : inBarrier
+        ? "rgba(56, 189, 248, 0.06)"
+        : "rgba(251, 191, 36, 0.09)";
       ctx.fill();
       ctx.setLineDash([6, 4]);
       ctx.strokeStyle = failedNow
         ? "rgba(251, 113, 133, 0.88)"
-        : "rgba(251, 191, 36, 0.85)";
-      ctx.lineWidth = 1.6;
+        : inBarrier
+        ? "rgba(56, 189, 248, 0.55)"
+        : "rgba(251, 191, 36, 0.88)";
+      ctx.lineWidth = inBarrier ? 1.2 : 1.7;
       ctx.stroke();
       ctx.setLineDash([]);
 
+      const pillTxt = failedNow
+        ? `AOU > R_track · r = ${aouKm.toFixed(1)} km`
+        : inBarrier
+        ? `AOU r₀ = ${aouKm.toFixed(1)} km (bounded)`
+        : `POST-EXIT r_AOU = ${aouKm.toFixed(1)} km`;
       renderer.drawPillCentered(
         ctx,
-        pDatum.x,
-        pDatum.y - aouPx - 12,
-        failedNow
-          ? `AOU UNBOUNDED · r = ${aouKm.toFixed(1)} km`
-          : `r_AOU(t) = ${aouKm.toFixed(1)} km`,
-        failedNow ? "rgba(136, 19, 55, 0.92)" : "rgba(69, 26, 3, 0.92)",
-        failedNow ? "#ffe4e6" : "#fde68a",
-        failedNow ? "#fb7185" : "#f59e0b"
+        pCenter.x,
+        pCenter.y - aouPx - 12,
+        pillTxt,
+        failedNow ? "rgba(136, 19, 55, 0.92)" : inBarrier ? "rgba(12, 74, 110, 0.88)" : "rgba(69, 26, 3, 0.92)",
+        failedNow ? "#ffe4e6" : inBarrier ? "#bae6fd" : "#fde68a",
+        failedNow ? "#fb7185" : inBarrier ? "#38bdf8" : "#f59e0b"
       );
     }
 
@@ -560,7 +620,7 @@
         pH.y,
         "right",
         14,
-        `✓ HANDOFF (r_AOU ${tr.r_aou_at_handoff_km.toFixed(1)} km)`,
+        `✓ ${tr.post_exit_reacq ? "POST-EXIT RE-ACQ" : "HANDOFF"} (r ${tr.r_aou_at_handoff_km.toFixed(1)} km)`,
         "rgba(6, 78, 59, 0.88)",
         "#6ee7b7",
         "rgba(16, 185, 129, 0.65)",

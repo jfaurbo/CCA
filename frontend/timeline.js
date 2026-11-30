@@ -100,12 +100,43 @@
       this._emitState();
     }
 
+    _sampleSubTrajectory(tS) {
+      const traj = this.result && this.result.sub_trajectory;
+      const tl = this.result.timeline;
+      if (!traj || traj.length === 0) {
+        return {
+          x_km: tl.x_track_km,
+          y_km: tl.y_entry_km + tl.v_km_s * tS,
+          speed_knots: this.result.v_sub_knots,
+          evading: false,
+          heading_deg: 0,
+        };
+      }
+      if (tS <= traj[0].t_s) return traj[0];
+      for (let i = 0; i < traj.length - 1; i++) {
+        const p0 = traj[i];
+        const p1 = traj[i + 1];
+        if (tS <= p1.t_s) {
+          const span = Math.max(1e-6, p1.t_s - p0.t_s);
+          const frac = Math.max(0, Math.min(1, (tS - p0.t_s) / span));
+          return {
+            x_km: p0.x_km + frac * (p1.x_km - p0.x_km),
+            y_km: p0.y_km + frac * (p1.y_km - p0.y_km),
+            speed_knots: p0.speed_knots,
+            evading: p0.evading,
+            heading_deg: tS > tl.t_exp_s ? tl.sub_exit_heading_deg : 0,
+          };
+        }
+      }
+      return traj[traj.length - 1];
+    }
+
     computeSubmarineState(t_s = this.currentTimeS) {
       if (!this.result) return null;
       const tl = this.result.timeline;
       const tr = this.result.tracking || null;
       const clampedT = Math.max(tl.t_start_s, Math.min(tl.t_end_s, t_s));
-      const yKm = tl.y_entry_km + tl.v_km_s * clampedT;
+      const sample = this._sampleSubTrajectory(clampedT);
 
       let detected = false;
       let status = "PRE_ENTRY";
@@ -134,7 +165,7 @@
         remainingDwellS = 0;
       }
 
-      // Stage 1b live AOU radius [ASM-011]
+      // Phase 1c.1 live AOU radius: bounded at r_0 inside [0, t_exp]; grows linearly ONLY after t_exp [ASM-011]
       const hasCue = this.result.delta_x_min_km > 0 && !this.result.has_coverage_gap;
       let aouRadiusKm = 0;
       let aouLocked = false;
@@ -142,15 +173,20 @@
         if (tr.handoff_pass && clampedT >= tr.t_handoff_s) {
           aouRadiusKm = tr.r_aou_at_handoff_km;
           aouLocked = true;
+        } else if (clampedT <= tl.t_exp_s) {
+          aouRadiusKm = tr.r0_aou_km;
         } else {
-          aouRadiusKm = tr.r0_aou_km + tl.v_km_s * clampedT;
+          aouRadiusKm = tr.r0_aou_km + tl.v_km_s * (clampedT - tl.t_exp_s);
         }
       }
 
       return {
         t_s: clampedT,
-        x_km: tl.x_track_km,
-        y_km: yKm,
+        x_km: sample.x_km,
+        y_km: sample.y_km,
+        speed_knots: sample.speed_knots,
+        evading: sample.evading,
+        heading_deg: sample.heading_deg,
         detected,
         status,
         elapsed_dwell_s: elapsedDwellS,
@@ -250,6 +286,7 @@
 
       if (this.result.delta_x_min_km <= 0) {
         this.dom.exposureWindowFill.style.display = "none";
+        if (this.dom.postExitWindowFill) this.dom.postExitWindowFill.style.display = "none";
         this.dom.markerEntry.style.display = "none";
         this.dom.markerExit.style.display = "none";
         if (this.dom.markerHandoff) this.dom.markerHandoff.style.display = "none";
@@ -269,12 +306,30 @@
       this.dom.exposureWindowLabel.textContent =
         widthPct > 15 ? `Exposure (${formatDurationCompact(tl.t_exp_s)})` : "";
 
+      // Phase 1c.1 Post-Exit Re-Acquisition Window [t_exp, t_max_handoff] [ASM-012, ASM-028]
+      if (this.dom.postExitWindowFill && tr && tr.t_max_handoff_s > tl.t_exp_s + 1) {
+        const maxPct = Math.min(100, ((tr.t_max_handoff_s - tl.t_start_s) / totalSpan) * 100);
+        const postW = Math.max(0, maxPct - exitPct);
+        if (postW > 0.4) {
+          this.dom.postExitWindowFill.style.display = "flex";
+          this.dom.postExitWindowFill.style.left = `${exitPct}%`;
+          this.dom.postExitWindowFill.style.width = `${postW}%`;
+          if (this.dom.postExitLabel) {
+            this.dom.postExitLabel.textContent = postW > 11 ? "Post-Exit Re-Acq" : "";
+          }
+        } else {
+          this.dom.postExitWindowFill.style.display = "none";
+        }
+      } else if (this.dom.postExitWindowFill) {
+        this.dom.postExitWindowFill.style.display = "none";
+      }
+
       this.dom.markerEntry.style.display = "block";
       this.dom.markerEntry.style.left = `${entryPct}%`;
 
       this.dom.markerExit.style.display = "block";
       this.dom.markerExit.style.left = `${exitPct}%`;
-      this.dom.markerExitLabel.textContent = `t_exp (${formatDurationCompact(tl.t_exp_s)})`;
+      this.dom.markerExitLabel.textContent = `t_exp (${Math.round(tl.t_exp_s / 60)}m)`;
 
       if (this.dom.markerHandoff && tr) {
         const hPct = ((tr.t_handoff_s - tl.t_start_s) / totalSpan) * 100;
@@ -285,7 +340,7 @@
           tr.handoff_pass ? "handoff-pass" : "handoff-fail"
         }`;
         this.dom.markerHandoffLabel.textContent = tr.handoff_pass
-          ? `✓ Handoff (${formatDurationCompact(tr.t_handoff_s)})`
+          ? `✓ ${tr.post_exit_reacq ? "Re-Acq" : "Handoff"} (${Math.round(tr.t_handoff_s / 60)}m)`
           : `✕ ${tr.feasible ? "Late" : "Infeasible"}`;
       }
 
@@ -333,7 +388,9 @@
         } else {
           this.dom.readoutAou.textContent = state.aou_locked
             ? `${state.aou_radius_km.toFixed(1)} km (Locked)`
-            : `${state.aou_radius_km.toFixed(1)} km`;
+            : state.t_s <= tl.t_exp_s
+            ? `${state.aou_radius_km.toFixed(1)} km (Bounded)`
+            : `${state.aou_radius_km.toFixed(1)} km (Growing)`;
         }
       }
 
@@ -352,13 +409,18 @@
         badge.textContent = "NEUTRALIZED";
       } else if (tr && tr.handoff_pass && state.t_s >= tr.t_handoff_s) {
         badge.classList.add("status-handoff");
-        badge.textContent = "TRACKER LOCKED";
+        badge.textContent = `LOCKED · EVADE ${Math.round(state.speed_knots)} KT`;
       } else if (state.status === "DETECTED") {
         badge.classList.add("status-detected");
         badge.textContent = "BARRIER DETECT";
       } else if (state.status === "CONTACT_LOST") {
-        badge.classList.add("status-lost");
-        badge.textContent = "CONTACT LOST";
+        if (tr && state.t_s <= tr.t_max_handoff_s) {
+          badge.classList.add("status-detected");
+          badge.textContent = "POST-EXIT AOU";
+        } else {
+          badge.classList.add("status-lost");
+          badge.textContent = "CONTACT LOST";
+        }
       } else if (state.status === "BYPASSED") {
         badge.classList.add("status-bypassed");
         badge.textContent = "BYPASSED (GAP)";

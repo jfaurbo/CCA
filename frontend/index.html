@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hybrid Fleet Capability Sizing — Stage 1b.v2 + Phase 1c</title>
+  <title>Hybrid Fleet Capability Sizing — Phase 1c.1</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <h1 class="brand-title">Hybrid Fleet Capability Sizing</h1>
-        <span class="stage-chip">Stage 1b.v2 + Phase 1c</span>
+        <span class="stage-chip">Phase 1c.1</span>
       </div>
 
       <div class="header-status-group">
@@ -28,12 +28,12 @@
           <strong id="threat-name">Yasen-M (Project 885M SSGN)</strong>
           <span class="asm-tag" id="header-speed-tag">QUIET · 9.0 kt</span>
         </div>
-        <div class="layer-pill handoff-pill" id="header-handoff-pill" title="Handoff pass/fail gate before barrier exit t_exp [ASM-012]">
+        <div class="layer-pill handoff-pill" id="header-handoff-pill" title="Max-spacing handoff gate including post-exit re-acquisition [ASM-012, ASM-028]">
           <span class="pill-dot" id="header-handoff-dot"></span>
           <span>Handoff:</span>
           <strong id="header-handoff-text">Evaluating…</strong>
         </div>
-        <div class="layer-pill outcome-pill" id="header-outcome-pill" title="Phase 1c deterministic engagement outcome [ASM-022, ASM-023]">
+        <div class="layer-pill outcome-pill" id="header-outcome-pill" title="Phase 1c.1 deterministic engagement outcome & R_engage dwell [ASM-022, ASM-025]">
           <span class="pill-dot" id="header-outcome-dot"></span>
           <span>Effector:</span>
           <strong id="header-outcome-text">—</strong>
@@ -45,7 +45,7 @@
     <div class="workspace">
       <!-- Left Column: Full-Bleed Expanding Spatial Canvas + Bottom Timeline -->
       <main class="stage-column">
-        <section class="canvas-panel" aria-label="2D Canonical Picket, Behind-Picket Tracking, and Phase 1c Effectors Canvas">
+        <section class="canvas-panel" aria-label="2D Canonical Picket, Behind-Picket Tracking, and Phase 1c.1 Effectors Canvas">
           <div class="canvas-viewport" id="canvas-viewport">
             <canvas id="barrier-canvas"></canvas>
             <div class="canvas-tooltip" id="canvas-tooltip" hidden></div>
@@ -78,7 +78,7 @@
               <div class="legend-item"><span class="swatch swatch-aou"></span><span>AOU r(t)</span></div>
               <div class="legend-item"><span class="swatch swatch-tracker"></span><span>Tracker</span></div>
               <div class="legend-item"><span class="swatch swatch-effector"></span><span>Effector / Band</span></div>
-              <div class="legend-item"><span class="swatch swatch-respace"></span><span>Re-Spacing</span></div>
+              <div class="legend-item"><span class="swatch swatch-respace"></span><span>Comms / Re-Space</span></div>
               <div class="legend-item"><span class="swatch swatch-desat"></span><span>Expended / Diseng.</span></div>
             </div>
 
@@ -134,6 +134,9 @@
               <div class="exposure-window-fill" id="exposure-window-fill">
                 <span class="exposure-window-label" id="exposure-window-label">Exposure Window</span>
               </div>
+              <div class="post-exit-window-fill" id="post-exit-window-fill" style="display: none;">
+                <span class="post-exit-label" id="post-exit-label">Post-Exit Re-Acq</span>
+              </div>
               <div class="exposure-marker marker-entry" id="marker-entry">
                 <span class="marker-tag">t = 0</span>
               </div>
@@ -162,7 +165,7 @@
 
             <div class="scrubber-axis-labels">
               <span class="mono" id="axis-t-start">Pre-entry</span>
-              <span class="axis-center-note" id="axis-exposure-summary">Leading-edge entry (t=0) → Handoff → Neutralization</span>
+              <span class="axis-center-note" id="axis-exposure-summary">Leading-edge entry (t=0) → Max-Spacing Handoff → Neutralization</span>
               <span class="mono" id="axis-t-end">End</span>
             </div>
           </div>
@@ -209,7 +212,7 @@
                 <span class="asm-mini">ASM-002</span>
               </div>
               <p class="group-desc">
-                Open-source SSGN benchmark. Toggle speed regime to evaluate passive acoustic growth vs. kinematic tracker &amp; effector feasibility.
+                Continuous cavitation scaling above 13 kt on passive picket; straight-line evasive sprint at <em>v<sub>evade</sub></em> upon active lock [ASM-009].
               </p>
 
               <div class="speed-mode-toggle" role="radiogroup" aria-label="Submarine speed toggle">
@@ -219,8 +222,12 @@
                 </button>
                 <button type="button" class="mode-btn" id="btn-mode-sprint" data-mode="sprint">
                   <span class="mode-title">Sprint / Dash</span>
-                  <span class="mode-sub mono" id="label-mode-sprint">25.0 kt · 1.65× passive</span>
+                  <span class="mode-sub mono" id="label-mode-sprint">25.0 kt · 1.74× passive</span>
                 </button>
+              </div>
+
+              <div class="cavitation-chip mono" id="cavitation-readout">
+                Cavitation curve k(v_sub): 1.00× (quiet floor ≤ 13 kt · ASM-009)
               </div>
 
               <div class="slider-row" id="row-v-quiet">
@@ -231,20 +238,23 @@
                 <input type="range" id="slider-v-quiet" min="4.0" max="20.0" step="0.5" value="9.0" />
               </div>
 
-              <div class="slider-row" id="row-v-sprint-sub" hidden>
+              <div class="slider-row" id="row-v-sprint-sub">
                 <div class="slider-header">
-                  <label for="slider-v-sprint-sub">Sprint / Dash Speed <em>v<sub>sub</sub></em> <span class="asm-mini">ASM-009</span></label>
+                  <label for="slider-v-sprint-sub">Sprint / Evade Speed <em>v<sub>evade</sub></em> <span class="asm-mini">ASM-009</span></label>
                   <span class="slider-value mono" id="val-v-sprint-sub">25.0 kt</span>
                 </div>
                 <input type="range" id="slider-v-sprint-sub" min="18.0" max="31.0" step="0.5" value="25.0" />
               </div>
 
-              <div class="slider-row" id="row-k-acoustic" hidden>
+              <div class="slider-row" id="row-sub-exit-heading">
                 <div class="slider-header">
-                  <label for="slider-k-acoustic">Sprint Passive Acoustic Factor <span class="asm-mini">ASM-009</span></label>
-                  <span class="slider-value mono" id="val-k-acoustic">1.65×</span>
+                  <label for="slider-sub-exit-heading">Post-Exit Heading <em>ψ</em> <span class="asm-mini">ASM-030</span></label>
+                  <div class="heading-actions">
+                    <button type="button" class="randomize-btn" id="btn-randomize-heading" title="Sample random post-exit heading ψ ∈ [-Δψ, +Δψ]">🎲 Randomize</button>
+                    <span class="slider-value mono" id="val-sub-exit-heading">0°</span>
+                  </div>
                 </div>
-                <input type="range" id="slider-k-acoustic" min="1.25" max="2.20" step="0.05" value="1.65" />
+                <input type="range" id="slider-sub-exit-heading" min="-30" max="30" step="1" value="0" />
               </div>
             </div>
           </section>
@@ -305,26 +315,26 @@
             <div class="archetype-accordion-list" id="effector-accordion-list"></div>
           </section>
 
-          <!-- TAB 3: OUTPUTS (No Cost — Physics, Handoff, Engagement Band, P_eff & Re-Spacing) -->
+          <!-- TAB 3: OUTPUTS (No Cost — Max-Spacing Physics, Handoff, Dwell, P_eff & Comms) -->
           <section class="tab-pane" id="tab-outputs" role="tabpanel" hidden>
             <div class="hero-kpi-grid">
               <div class="hero-kpi kpi-handoff" id="kpi-handoff-card">
-                <div class="kpi-label"><span>Handoff Gate (≤ t<sub>exp</sub>)</span><span class="asm-mini">ASM-012</span></div>
+                <div class="kpi-label"><span>Handoff Gate (≤ t<sub>max</sub>)</span><span class="asm-mini">ASM-028</span></div>
                 <div class="kpi-value mono" id="out-handoff-status">—</div>
-                <div class="kpi-sub mono" id="out-handoff-sub">t_handoff vs t_exp</div>
+                <div class="kpi-sub mono" id="out-handoff-sub">t_handoff vs t_max</div>
               </div>
               <div class="hero-kpi kpi-outcome" id="kpi-outcome-card">
-                <div class="kpi-label"><span>Effector Outcome</span><span class="asm-mini">ASM-022</span></div>
+                <div class="kpi-label"><span>Effector Outcome</span><span class="asm-mini">ASM-025</span></div>
                 <div class="kpi-value mono" id="out-effector-status">—</div>
-                <div class="kpi-sub mono" id="out-effector-sub">Deterministic playback</div>
+                <div class="kpi-sub mono" id="out-effector-sub">R_engage dwell rule</div>
               </div>
             </div>
 
-            <!-- Phase 1c Engagement & Derived Band Telemetry -->
+            <!-- Phase 1c.1 Engagement, Dwell & Derived Band Telemetry -->
             <div class="control-group">
               <div class="group-title">
-                <span>Derived Engagement Band &amp; P<sub>eff</sub></span>
-                <span class="asm-mini">ASM-022..024</span>
+                <span>Derived Engagement Band &amp; Dwell</span>
+                <span class="asm-mini">ASM-022..025</span>
               </div>
               <div class="telemetry-grid">
                 <div class="telemetry-cell">
@@ -332,8 +342,8 @@
                   <div class="cell-value mono accent-amber" id="out-band-depth">—</div>
                 </div>
                 <div class="telemetry-cell">
-                  <div class="cell-label"><span>Band Bounds (y<sub>h</sub> → y<sub>n</sub>)</span></div>
-                  <div class="cell-value mono" id="out-band-bounds">—</div>
+                  <div class="cell-label"><span>Dwell in R<sub>engage</sub></span><span class="asm-mini">ASM-025</span></div>
+                  <div class="cell-value mono accent-cyan" id="out-dwell-metric">—</div>
                 </div>
                 <div class="telemetry-cell">
                   <div class="cell-label"><span>Derated P<sub>eff</sub></span><span class="asm-mini">ASM-022</span></div>
@@ -358,12 +368,12 @@
             <div class="control-group">
               <div class="group-title">
                 <span>Calculated Behind-Picket Tracking</span>
-                <span class="asm-mini">ASM-017..018</span>
+                <span class="asm-mini">ASM-028..030</span>
               </div>
               <div class="sizing-callout mono" id="out-sizing-summary">—</div>
               <div class="telemetry-grid">
                 <div class="telemetry-cell">
-                  <div class="cell-label"><span>Optimal Spacing (S<sub>lat</sub>)</span></div>
+                  <div class="cell-label"><span>Max Spacing (S<sub>lat</sub>)</span></div>
                   <div class="cell-value mono accent-cyan" id="out-opt-spacing">—</div>
                 </div>
                 <div class="telemetry-cell">
@@ -375,8 +385,16 @@
                   <div class="cell-value mono accent-teal" id="out-r-track">—</div>
                 </div>
                 <div class="telemetry-cell">
-                  <div class="cell-label"><span>Arrival / Handoff Time</span></div>
+                  <div class="cell-label"><span>Handoff / Max (t<sub>max</sub>)</span></div>
                   <div class="cell-value mono" id="out-t-handoff">—</div>
+                </div>
+                <div class="telemetry-cell">
+                  <div class="cell-label"><span>Acoustic Comms</span><span class="asm-mini">ASM-030</span></div>
+                  <div class="cell-value mono accent-teal" id="out-comms-status">—</div>
+                </div>
+                <div class="telemetry-cell">
+                  <div class="cell-label"><span>Band Bounds (y<sub>h</sub> → y<sub>n</sub>)</span></div>
+                  <div class="cell-value mono" id="out-band-bounds">—</div>
                 </div>
               </div>
               <div class="stage2-note" id="out-stage2-note" hidden></div>
@@ -425,7 +443,7 @@
                 <button type="button" class="reset-defaults-btn" id="btn-reset-defaults">Reset Defaults</button>
               </div>
               <p class="group-desc">
-                Variables shared across all threat modes, behind-picket trackers, and Phase 1c effectors.
+                Variables shared across all threat modes, behind-picket trackers, and Phase 1c.1 effectors.
               </p>
 
               <div class="slider-row">
@@ -454,6 +472,14 @@
 
               <div class="slider-row">
                 <div class="slider-header">
+                  <label for="slider-heading-uncertainty">Heading Uncertainty <em>±Δψ</em> <span class="asm-mini">ASM-030</span></label>
+                  <span class="slider-value mono" id="val-heading-uncertainty">±15°</span>
+                </div>
+                <input type="range" id="slider-heading-uncertainty" min="0" max="30" step="1" value="15" />
+              </div>
+
+              <div class="slider-row">
+                <div class="slider-header">
                   <label for="slider-t-cue">C2 Cue Latency <em>t<sub>cue</sub></em> <span class="asm-mini">ASM-012</span></label>
                   <span class="slider-value mono" id="val-t-cue">2.0 min</span>
                 </div>
@@ -472,12 +498,12 @@
             <details class="traceability-drawer" open>
               <summary>Assumption Register &amp; Explicit Deferrals</summary>
               <div class="traceability-body">
-                <div class="trace-row"><span class="asm-tag">ASM-007/16</span><span>Cost modeling ("Moneyball") deferred to Stage 2+</span></div>
-                <div class="trace-row"><span class="asm-tag">ASM-021</span><span>Even peer re-spacing across remaining active field units over t_recover</span></div>
-                <div class="trace-row"><span class="asm-tag">ASM-022/23</span><span>Deterministic playback; unified NEUTRALIZED outcome; stochastic-ready P_eff hook</span></div>
-                <div class="trace-row"><span class="asm-tag">ASM-024</span><span>Derived engagement band starts at y_handoff with depth v_sub · t_kill_total</span></div>
-                <div class="trace-row"><span class="asm-tag">ASM-026</span><span>Loitering munition field decoupled from UUVs (platform_group_id hook for bundling)</span></div>
-                <div class="trace-row"><span class="asm-tag">ASM-027</span><span>Deferred: Wave-2 subs, static mines, drift, endurance, map tiles, Monte Carlo</span></div>
+                <div class="trace-row"><span class="asm-tag">ASM-028</span><span>Core rule: maximize deployment spacing/range while still effective (post-exit re-acq)</span></div>
+                <div class="trace-row"><span class="asm-tag">ASM-029</span><span>Affordable-mass active-capable trackers (no covert-only passive TMA penalty)</span></div>
+                <div class="trace-row"><span class="asm-tag">ASM-030</span><span>Underwater acoustic comms (R_comms) &amp; post-exit heading ψ ∈ [−Δψ, +Δψ]</span></div>
+                <div class="trace-row"><span class="asm-tag">ASM-009</span><span>Continuous cavitation curve &gt; 13 kt; straight-line evasive sprint on lock (no zig-zag)</span></div>
+                <div class="trace-row"><span class="asm-tag">ASM-025</span><span>Simplified R_launch + R_engage dwell rule (t_in_zone ≥ t_kill ⇒ valid hit)</span></div>
+                <div class="trace-row"><span class="asm-tag">ASM-007/27</span><span>Deferred: Cost ("Moneyball"), Wave-2 subs, static mines, endurance, map tiles, Monte Carlo</span></div>
               </div>
             </details>
           </section>

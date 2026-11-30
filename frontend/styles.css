@@ -1267,3 +1267,69 @@ body {
 .hero-kpi.kpi-outcome.fail .kpi-value {
   color: #fda4af;
 }
+
+/* Phase 1c.1: Post-Exit Re-Acq Bar, Cavitation Chip & Heading Randomizer */
+.post-exit-window-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(45, 212, 191, 0.22),
+    rgba(45, 212, 191, 0.22) 5px,
+    rgba(16, 185, 129, 0.1) 5px,
+    rgba(16, 185, 129, 0.1) 10px
+  );
+  border-top: 1px dashed rgba(45, 212, 191, 0.55);
+  border-bottom: 1px dashed rgba(45, 212, 191, 0.55);
+  border-right: 1px solid rgba(45, 212, 191, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.post-exit-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  color: #99f6e4;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.cavitation-chip {
+  font-size: 10px;
+  color: #bae6fd;
+  background: rgba(14, 116, 144, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+
+.heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.randomize-btn {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.randomize-btn:hover {
+  background: rgba(56, 189, 248, 0.26);
+  border-color: rgba(125, 211, 252, 0.72);
+  color: #ffffff;
+}
+

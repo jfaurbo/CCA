@@ -47,15 +47,36 @@
 
     // 1. Derived Engagement Depth Band anchored at y_handoff [ASM-024]
     if (eff.engagement_band && eff.engagement_band.active) {
-      _renderEngagementBand(ctx, renderer, eff);
+      _renderEngagementBand(ctx, renderer, result, eff);
+    }
+
+    // 1b. Underwater acoustic comms links between loitering field tiers [ASM-030]
+    if (eff.comms_links && eff.comms_links.length > 0) {
+      ctx.save();
+      for (const lnk of eff.comms_links) {
+        if (tS < lnk.t_start_s) continue;
+        const active = tS <= lnk.t_end_s;
+        const p1 = renderer.worldToScreen(lnk.from_x_km, lnk.from_y_km);
+        const p2 = renderer.worldToScreen(lnk.to_x_km, lnk.to_y_km);
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = active ? "rgba(56, 189, 248, 0.82)" : "rgba(56, 189, 248, 0.24)";
+        ctx.lineWidth = active ? 1.8 : 1.0;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
     }
 
     // 2. Effector vehicles (Delivery origin + weapon OR tapered loitering munition field + re-spacing peers)
     _renderEffectorVehicles(ctx, renderer, result, eff, tS);
 
-    // 3. Deterministic Neutralization Marker once t >= t_neutralized_s [ASM-022, ASM-023]
+    // 3. Deterministic Neutralization Marker anchored on actual turned/evasive trajectory [ASM-022, ASM-023]
     if (eff.outcome.engaged && tS >= eff.engagement_band.t_neutralized_s) {
-      const pNeut = renderer.worldToScreen(tl.x_track_km, eff.engagement_band.y_end_km);
+      const nx = eff.engagement_band.x_end_km !== undefined ? eff.engagement_band.x_end_km : tl.x_track_km;
+      const pNeut = renderer.worldToScreen(nx, eff.engagement_band.y_end_km);
       ctx.save();
       ctx.strokeStyle = "#fb923c";
       ctx.lineWidth = 2;
@@ -86,7 +107,7 @@
     }
   }
 
-  function _renderEngagementBand(ctx, renderer, eff) {
+  function _renderEngagementBand(ctx, renderer, result, eff) {
     const band = eff.engagement_band;
     const yStartPx = renderer.worldToScreen(0, band.y_start_km).y;
     const yEndPx = renderer.worldToScreen(0, band.y_end_km).y;
@@ -109,13 +130,14 @@
 
     // Right-aligned band annotation
     const labelY = yStartPx + hPx / 2;
+    const vEv = result.v_evade_knots ? ` · vs ${Math.round(result.v_evade_knots)} kt evade` : "";
     renderer.drawPillOffset(
       ctx,
       renderer.cssWidth - 10,
       labelY,
       "left",
       2,
-      `ENGAGEMENT BAND · ${band.band_depth_km.toFixed(1)} km (y_handoff → neut.)`,
+      `ENGAGEMENT BAND · ${band.band_depth_km.toFixed(1)} km${vEv}`,
       "rgba(67, 20, 7, 0.88)",
       "#fdba74",
       "rgba(251, 146, 60, 0.55)",
