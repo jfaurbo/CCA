@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Maritime Gap &amp; Blockade Mapper</title>
+  <meta name="description" content="Offline spherical maritime barrier calculator and executive naval briefing tool for containment gap analysis and Hybrid Fleet Simulator JSON export." />
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body class="drawer-open">
+
+  <!-- Full-Viewport Map Stage -->
+  <main id="map-stage" aria-label="Interactive Maritime Containment Map">
+    <canvas id="map-canvas"></canvas>
+  </main>
+
+  <!-- 1. TOP FLOATING COMMAND BAR -->
+  <header id="command-bar" class="floating-surface">
+    <div class="brand-mark">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+        </svg>
+      </div>
+      <h1 class="brand-title">Maritime Gap Mapper</h1>
+    </div>
+
+    <div class="search-wrap">
+      <div class="search-input-wrap">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+        </svg>
+        <input id="country-search" type="text" placeholder="Search country..." autocomplete="off" aria-label="Search country" />
+      </div>
+      <div id="search-dropdown" class="floating-surface" role="listbox"></div>
+    </div>
+
+    <div class="preset-select-wrap">
+      <select id="preset-select" aria-label="Scenario presets">
+        <option value="">Presets...</option>
+        <option value="nato_vs_russia">NATO vs. Russia</option>
+        <option value="western_vs_china">Western vs. China</option>
+        <option value="western_vs_brics">Western vs. BRICS</option>
+        <option value="western_vs_crink">Western vs. CRINK</option>
+        <option value="us_vs_canada">US vs. Canada</option>
+        <option value="clear">Clear All</option>
+      </select>
+      <svg class="preset-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m6 9 6 6 6-6"/>
+      </svg>
+    </div>
+
+    <div class="segmented" role="group" aria-label="Map projection">
+      <button id="proj-2d" class="seg-btn active" type="button">2D Flat</button>
+      <button id="proj-3d" class="seg-btn" type="button">3D Globe</button>
+    </div>
+
+    <button id="theme-toggle" class="icon-btn" type="button" title="Toggle Dark / Light theme" aria-label="Toggle theme">
+      <svg id="icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+      </svg>
+      <svg id="icon-sun" style="display:none" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+      </svg>
+    </button>
+  </header>
+
+  <!-- 2. BOTTOM-LEFT FLOATING HERO TELEMETRY & STANDOFF PILL -->
+  <section id="hero-card" class="floating-surface" aria-label="Containment Telemetry">
+    <div class="hero-header">
+      <div class="hero-label-row">
+        <span class="hero-eyebrow">Naval Barrier</span>
+        <span id="hero-scenario-tag" class="hero-scenario-tag">No Target</span>
+      </div>
+      <div class="unit-toggle" role="group" aria-label="Distance units">
+        <button id="unit-nm" class="unit-btn active" type="button">nm</button>
+        <button id="unit-km" class="unit-btn" type="button">km</button>
+      </div>
+    </div>
+
+    <div id="hero-empty" class="hero-empty-prompt">
+      Click any country to compute shortest global containment barriers. <strong>Shift+Click</strong> adds coalition targets.
+    </div>
+
+    <div id="hero-metric-row" class="hero-metric-row" style="display:none">
+      <div id="hero-value" class="hero-value tabular">0<span class="hero-value-unit">nm</span></div>
+      <div id="hero-status-pill"></div>
+    </div>
+
+    <div class="solve-shimmer" aria-hidden="true"></div>
+
+    <div id="hero-splits" class="hero-splits" style="display:none">
+      <div class="split-item">
+        <span class="split-label"><span class="split-swatch choke"></span>Chokepoints</span>
+        <span id="split-choke" class="split-val tabular">0 nm</span>
+      </div>
+      <div class="split-item">
+        <span class="split-label"><span class="split-swatch cordon"></span>Cordons</span>
+        <span id="split-cordon" class="split-val tabular">0 nm</span>
+      </div>
+      <div id="split-denied-wrap" class="split-item" style="display:none">
+        <span class="split-label"><span class="split-swatch denied"></span>Land-Denied</span>
+        <span id="split-denied" class="split-val tabular">0 nm</span>
+      </div>
+    </div>
+
+    <div class="standoff-section">
+      <div class="standoff-header">
+        <span class="standoff-title">Target MRBM Standoff</span>
+        <button id="target-mrbm-readout-btn" class="standoff-readout-btn tabular" type="button" title="Toggle fine-tune slider">
+          <span id="target-mrbm-readout">0 km</span>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6 9 6 6 6-6"/>
+          </svg>
+        </button>
+      </div>
+      <div id="target-mrbm-pills" class="pill-row">
+        <button class="range-pill tabular active" type="button" data-km="0">0</button>
+        <button class="range-pill tabular" type="button" data-km="500">500</button>
+        <button class="range-pill tabular" type="button" data-km="1500">1,500</button>
+        <button class="range-pill tabular" type="button" data-km="2500">2,500</button>
+      </div>
+      <div id="target-slider-wrap" class="slider-expand">
+        <input id="target-mrbm-slider" class="tactical-slider" type="range" min="0" max="3000" step="50" value="0" aria-label="Target MRBM range in kilometers" />
+        <div class="slider-ticks tabular"><span>0 km</span><span>1,500 km</span><span>3,000 km</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Compact Floating Legend -->
+  <div id="map-legend" class="floating-surface" aria-label="Map Legend">
+    <span class="legend-item"><span class="role-dot target"></span>Target</span>
+    <span class="legend-item"><span class="role-dot ally"></span>Ally</span>
+    <span class="legend-item"><span class="role-dot blockader"></span>Blockader</span>
+    <span class="legend-item"><span class="legend-line choke"></span>Chokepoint</span>
+    <span class="legend-item"><span class="legend-line cordon"></span>Cordon &gt;1k nm</span>
+    <span id="legend-contested" class="legend-item" style="display:none"><span class="legend-hatch"></span>Contested</span>
+  </div>
+
+  <!-- Zoom Controls -->
+  <div id="map-controls">
+    <button id="zoom-in" class="icon-btn floating-surface" type="button" title="Zoom in" aria-label="Zoom in">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button id="zoom-out" class="icon-btn floating-surface" type="button" title="Zoom out" aria-label="Zoom out">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14"/></svg>
+    </button>
+    <button id="zoom-reset" class="icon-btn floating-surface" type="button" title="Reset view" aria-label="Reset view">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+    </button>
+  </div>
+
+  <!-- Inspector Expand Floating Button (Visible when Drawer Collapsed) -->
+  <button id="inspector-toggle-fab" class="floating-surface" type="button" title="Open Inspector" aria-label="Open Inspector">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>
+    </svg>
+  </button>
+
+  <!-- 3. RIGHT COLLAPSIBLE SLIDE-OVER INSPECTOR DRAWER -->
+  <aside id="inspector-drawer" class="floating-surface" aria-label="Scenario Inspector">
+    <div class="drawer-header">
+      <div class="drawer-tabs" role="tablist">
+        <button class="tab-btn active" type="button" data-tab="gaps" role="tab">Gaps<span id="gaps-count-badge" class="tab-badge tabular">0</span></button>
+        <button class="tab-btn" type="button" data-tab="scenario" role="tab">Scenario</button>
+        <button class="tab-btn" type="button" data-tab="export" role="tab">Layers &amp; Export</button>
+      </div>
+      <button id="drawer-close-btn" class="icon-btn" type="button" title="Collapse drawer" aria-label="Collapse drawer">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m9 18 6-6-6-6"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- TAB 1: GAPS -->
+      <div id="tab-gaps" class="tab-pane active">
+        <div id="gaps-empty-msg" class="empty-table-msg">
+          Click any country on the map or choose a preset to calculate containment gaps.
+        </div>
+        <div id="gaps-table-wrap" style="display:none">
+          <div class="gap-summary-strip">
+            <span>Sorted longest to shortest</span>
+            <span>Click row to focus</span>
+          </div>
+          <table class="gaps-table">
+            <thead>
+              <tr>
+                <th>Gap Name</th>
+                <th>Type</th>
+                <th id="gaps-unit-th">Length (nm)</th>
+              </tr>
+            </thead>
+            <tbody id="gaps-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 2: SCENARIO & ROLES -->
+      <div id="tab-scenario" class="tab-pane">
+        <div class="section-block">
+          <span class="section-label">Click Paint Brush</span>
+          <div class="brush-grid">
+            <button class="brush-btn active" type="button" data-role="target">
+              <span class="role-dot target"></span>Target
+            </button>
+            <button class="brush-btn" type="button" data-role="ally">
+              <span class="role-dot ally"></span>Target Ally
+            </button>
+            <button class="brush-btn" type="button" data-role="blockader">
+              <span class="role-dot blockader"></span>Blockader
+            </button>
+            <button class="brush-btn" type="button" data-role="neutral">
+              <span class="role-dot neutral"></span>Neutral / Clear
+            </button>
+          </div>
+          <span class="hint-caption">Tip: Right-click any country on the map to assign its role directly.</span>
+        </div>
+
+        <div class="section-block">
+          <span class="section-label">Active Countries</span>
+          <div id="roster-chips" class="roster-chips"></div>
+        </div>
+
+        <!-- Conditional Panel: Shown ONLY when Target Ally exists -->
+        <div id="ally-controls-panel" class="conditional-panel">
+          <span class="section-label">Coalition &amp; Neutral Rules</span>
+          <label class="toggle-row">
+            <span class="toggle-text">
+              <span class="toggle-title">Extend Target MRBM to Allies</span>
+              <span class="toggle-desc">Radiate standoff envelope from Target Ally coasts</span>
+            </span>
+            <span class="switch">
+              <input id="toggle-extend-mrbm" type="checkbox" />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+          <div class="section-block">
+            <span class="toggle-title">Neutral Coastline Policy</span>
+            <div class="segmented" style="width:100%">
+              <button id="policy-permissive" class="seg-btn active" type="button" style="flex:1">Permissive</button>
+              <button id="policy-strict" class="seg-btn" type="button" style="flex:1">Strict 12 nm</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Conditional Panel: Shown ONLY when Blockader exists -->
+        <div id="blockader-controls-panel" class="conditional-panel">
+          <span class="section-label">Containment Domain</span>
+          <div class="segmented" style="width:100%">
+            <button id="domain-all" class="seg-btn active" type="button" style="flex:1">All-Domain</button>
+            <button id="domain-surface" class="seg-btn" type="button" style="flex:1">Surface Denial</button>
+          </div>
+          <div id="blockader-range-block" class="section-block" style="display:none; padding-top:4px">
+            <div class="standoff-header">
+              <span class="standoff-title">Blockader Missile Range</span>
+              <span id="blockader-mrbm-readout" class="tabular" style="font-size:11.5px; font-weight:600; color:var(--role-blockader)">1,500 km</span>
+            </div>
+            <div id="blockader-mrbm-pills" class="pill-row">
+              <button class="range-pill blue tabular" type="button" data-km="0">0</button>
+              <button class="range-pill blue tabular" type="button" data-km="500">500</button>
+              <button class="range-pill blue tabular active" type="button" data-km="1500">1,500</button>
+              <button class="range-pill blue tabular" type="button" data-km="2500">2,500</button>
+            </div>
+            <input id="blockader-mrbm-slider" class="tactical-slider blue" type="range" min="0" max="3000" step="50" value="1500" aria-label="Blockader missile range in kilometers" />
+            <div class="slider-ticks tabular"><span>0 km</span><span>1,500 km</span><span>3,000 km</span></div>
+          </div>
+        </div>
+
+        <!-- Collapsible Always-Available Advanced Rules -->
+        <details class="advanced-rules">
+          <summary>
+            <span>Advanced Rules</span>
+            <svg class="adv-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="advanced-body">
+            <label class="toggle-row">
+              <span class="toggle-text">
+                <span class="toggle-title">Hardened Chokepoint Exception</span>
+                <span class="toggle-desc">Hold natural straits &lt; 30 km wide inside Target MRBM</span>
+              </span>
+              <span class="switch">
+                <input id="toggle-hardened" type="checkbox" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+            <label class="toggle-row">
+              <span class="toggle-text">
+                <span class="toggle-title">Include All Overseas Territories</span>
+                <span class="toggle-desc">Off: Mainland &amp; primary exclaves (e.g. Kaliningrad)</span>
+              </span>
+              <span class="switch">
+                <input id="toggle-overseas" type="checkbox" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+          </div>
+        </details>
+      </div>
+
+      <!-- TAB 3: LAYERS & EXPORT -->
+      <div id="tab-export" class="tab-pane">
+        <div class="section-block">
+          <span class="section-label">Map Layers</span>
+          <label class="toggle-row">
+            <span class="toggle-title">Containment Barriers</span>
+            <span class="switch"><input id="layer-barriers" type="checkbox" checked /><span class="switch-track"></span></span>
+          </label>
+          <label class="toggle-row">
+            <span class="toggle-title">Missile Envelopes</span>
+            <span class="switch"><input id="layer-rings" type="checkbox" checked /><span class="switch-track"></span></span>
+          </label>
+          <label class="toggle-row">
+            <span class="toggle-title">Country Role Shading</span>
+            <span class="switch"><input id="layer-shading" type="checkbox" checked /><span class="switch-track"></span></span>
+          </label>
+          <label class="toggle-row">
+            <span class="toggle-title">Distance Labels</span>
+            <span class="switch"><input id="layer-labels" type="checkbox" checked /><span class="switch-track"></span></span>
+          </label>
+        </div>
+
+        <div class="section-block" style="padding-top:6px; border-top:1px solid var(--border-hairline)">
+          <span class="section-label">Simulator &amp; Briefing Export</span>
+          <div class="export-stack">
+            <button id="btn-export-json" class="btn-primary" type="button">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              Export Scenario JSON
+            </button>
+            <div class="btn-row-2">
+              <button id="btn-copy-md" class="btn-secondary" type="button">Copy Markdown</button>
+              <button id="btn-copy-csv" class="btn-secondary" type="button">Copy CSV</button>
+            </div>
+            <div class="btn-row-2">
+              <button id="btn-export-png" class="btn-secondary" type="button">Snapshot PNG</button>
+              <button id="btn-export-svg" class="btn-secondary" type="button">Snapshot SVG</button>
+            </div>
+          </div>
+          <span class="hint-caption">Snapshots automatically omit the Inspector drawer while preserving the Hero Telemetry card and Legend.</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Quick Role Popover -->
+  <div id="role-popover" class="floating-surface" role="dialog" aria-label="Assign Country Role">
+    <div class="popover-title">
+      <span id="popover-name">Country</span>
+      <span id="popover-iso" class="popover-iso tabular">ISO</span>
+    </div>
+    <div class="popover-actions">
+      <button class="popover-btn" type="button" data-role="target"><span class="role-dot target"></span>Target</button>
+      <button class="popover-btn" type="button" data-role="ally"><span class="role-dot ally"></span>Ally</button>
+      <button class="popover-btn" type="button" data-role="blockader"><span class="role-dot blockader"></span>Blockader</button>
+      <button class="popover-btn" type="button" data-role="neutral"><span class="role-dot neutral"></span>Neutral</button>
+    </div>
+  </div>
+
+  <!-- Hover Tooltip -->
+  <div id="map-tooltip" class="floating-surface"></div>
+
+  <!-- Toast -->
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Inline Web Worker Source -->
+  <script id="mgm-worker-src" type="text/plain">/*__INLINE_WORKER__*/</script>
+
+  <!-- Offline Pre-Baked Data & Bundled Core -->
+  <script>/*__INLINE_D3GEO__*/</script>
+  <script>/*__INLINE_DATA__*/</script>
+  <script>/*__INLINE_RENDERER__*/</script>
+  <script>/*__INLINE_APP__*/</script>
+</body>
+</html>
