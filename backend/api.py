@@ -232,3 +232,13 @@ def serve_index() -> FileResponse:
     if not index_path.exists():
         raise HTTPException(status_code=404, detail="Frontend index.html not found.")
     return FileResponse(index_path)
+
+
+@app.get("/briefing")
+def serve_briefing() -> FileResponse:
+    """Serve the self-contained interactive Design-Process Briefing slide deck."""
+    briefing_path = FRONTEND_DIR / "briefing.html"
+    if not briefing_path.exists():
+        raise HTTPException(status_code=404, detail="Frontend briefing.html not found.")
+    return FileResponse(briefing_path)
+

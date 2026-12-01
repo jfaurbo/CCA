@@ -80,3 +80,13 @@ All notable stage updates, architectural changes, and assumption register revisi
   - `ASM-030` (Added): Underwater acoustic comms range (`R_comms`) and randomizable post-exit submarine heading (`ψ ∈ [-Δψ, +Δψ]`) governing UUV/loitering tapering and comm-surface transitions.
   - `ASM-009`, `ASM-011`, `ASM-012`, `ASM-013`, `ASM-014`, `ASM-018`, `ASM-024`, `ASM-025`, `ASM-026` (Updated): Aligned with continuous cavitation curve, straight-line evasive sprint, post-exit AOU growth, and simplified `R_launch + R_engage` dwell-time hit rule.
 
+## Phase 1c.1 (Docs) - Scientific Documentation Suite & Interactive Process Briefing (`/briefing`)
+- **Summary:** Added the root quick-start guide (`README.md`), audit-ready mathematical & assumption-traceability reference (`METHODOLOGY.md`), and self-contained 8-slide interactive Design-Process Briefing (`/briefing`) so research scientists can run the simulator, audit the closed-form $O(1)$ equations from first principles, and critique high-leverage modeling simplifications.
+- **Added / Updated:**
+  - `README.md`: Cross-platform quick-start instructions (Windows `py` & Linux/macOS `python3`), FastAPI server & `unittest` commands, repository layout, and Documentation Map linking `METHODOLOGY.md`, `ASSUMPTIONS.md`, `CHANGELOG.md`, and `/briefing`.
+  - `METHODOLOGY.md`: End-to-end technical specification covering pure-Python/stateless-UI separation, coordinate conventions, exact closed-form $O(1)$ derivations across Stages 1a, 1b/1b.v2, 1c, and Phase 1c.1, complete `ASM-001`..`ASM-030` traceability table, and **Known Limitations & High-Leverage Critique Points** for S&T peer review.
+  - `frontend/briefing.html` & `frontend/assets/*.png`: Self-contained 8-slide HTML/CSS/JS presentation served at `GET /briefing` with keyboard Left/Right navigation, progress rail, slide counter, click-to-zoom high-DPI live simulator screenshots, and clean landscape print-to-PDF styling.
+  - `backend/api.py`, `frontend/index.html`, `frontend/styles.css`, `tests/test_api.py`: Added `GET /briefing` route, top-bar `Process Briefing ↗` link (`target="_blank"`), and ASGI contract test coverage (25 tests passing).
+- **Assumptions Added/Updated:**
+  - None modified; all active and Stage 2+ deferred `ASM-xxx` / `SIMP-xxx` entries documented and cross-linked for S&T peer review.
+

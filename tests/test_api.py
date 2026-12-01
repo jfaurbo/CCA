@@ -138,8 +138,20 @@ class TestBarrierAPI(unittest.TestCase):
     def test_root_serves_html(self) -> None:
         status, body = _asgi_request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertIn("Hybrid Fleet", body.decode("utf-8"))
+        html = body.decode("utf-8")
+        self.assertIn("Hybrid Fleet", html)
+        self.assertIn('href="/briefing"', html)
+        self.assertIn('target="_blank"', html)
+
+    def test_briefing_serves_slide_deck(self) -> None:
+        status, body = _asgi_request("GET", "/briefing")
+        self.assertEqual(status, 200)
+        html = body.decode("utf-8")
+        self.assertIn("Process Briefing", html)
+        self.assertIn("Open for Critique", html)
+        self.assertIn("ASM-028", html)
 
 
 if __name__ == "__main__":
     unittest.main()
+

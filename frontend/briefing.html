@@ -1,0 +1,1812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    name="description"
+    content="Interactive 8-slide Design-Process Briefing and S&T peer-review walkthrough for the Hybrid Fleet Capability Sizing Simulator (Phase 1c.1)."
+  />
+  <title>Process Briefing — Hybrid Fleet Capability Sizing (Phase 1c.1)</title>
+  <style>
+    :root {
+      --bg-root: #060d17;
+      --bg-chrome: #0a1322;
+      --bg-slide: #0b1627;
+      --bg-panel: #101e33;
+      --bg-panel-alt: #0d1829;
+      --bg-formula: #08111f;
+
+      --border-subtle: rgba(125, 179, 224, 0.16);
+      --border-medium: rgba(125, 179, 224, 0.28);
+      --border-strong: rgba(56, 189, 248, 0.48);
+
+      --text-primary: #e8f1fb;
+      --text-secondary: #9cb4cf;
+      --text-muted: #6982a0;
+
+      --accent-cyan: #38bdf8;
+      --accent-teal: #2dd4bf;
+      --accent-emerald: #10b981;
+      --accent-amber: #fbbf24;
+      --accent-orange: #fb923c;
+      --accent-coral: #fb7185;
+
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, monospace;
+
+      --shadow-elevated: 0 18px 44px rgba(2, 6, 14, 0.62);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      height: 100%;
+      background: radial-gradient(circle at 18% 12%, #0d1c33 0%, var(--bg-root) 62%);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Presentation Shell */
+    .deck-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* Top Bar */
+    .deck-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 10px 22px;
+      background: rgba(10, 19, 34, 0.92);
+      border-bottom: 1px solid var(--border-subtle);
+      backdrop-filter: blur(8px);
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    .deck-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-icon {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.36);
+      color: var(--accent-cyan);
+    }
+
+    .brand-name {
+      font-size: 13.5px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .brand-sep {
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .stage-pill {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--accent-teal);
+      background: rgba(45, 212, 191, 0.11);
+      border: 1px solid rgba(45, 212, 191, 0.3);
+      border-radius: 999px;
+      padding: 2px 7px;
+      white-space: nowrap;
+    }
+
+    /* Clickable Stage Progress Rail */
+    .progress-rail {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .rail-step {
+      appearance: none;
+      border: 1px solid var(--border-subtle);
+      background: rgba(16, 30, 51, 0.65);
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      padding: 4px 7px;
+      border-radius: 5px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+    }
+
+    .rail-step:hover {
+      color: var(--text-primary);
+      border-color: var(--border-medium);
+      background: rgba(56, 189, 248, 0.1);
+    }
+
+    .rail-step.active {
+      color: #04111f;
+      background: var(--accent-cyan);
+      border-color: var(--accent-cyan);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .action-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+      cursor: pointer;
+      border: 1px solid var(--border-medium);
+      background: var(--bg-panel);
+      color: var(--text-primary);
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    }
+
+    .action-btn:hover {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--border-strong);
+      transform: translateY(-0.5px);
+    }
+
+    .action-btn.primary-link {
+      background: rgba(45, 212, 191, 0.13);
+      border-color: rgba(45, 212, 191, 0.42);
+      color: #99f6e4;
+    }
+
+    .action-btn.primary-link:hover {
+      background: rgba(45, 212, 191, 0.24);
+      color: #ffffff;
+    }
+
+    /* Slide Viewport */
+    .deck-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px 28px;
+      overflow: hidden;
+    }
+
+    .slide {
+      position: absolute;
+      inset: 18px 28px;
+      max-width: 1360px;
+      margin: 0 auto;
+      background: linear-gradient(165deg, rgba(16, 30, 51, 0.72) 0%, rgba(11, 22, 39, 0.95) 100%);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      box-shadow: var(--shadow-elevated);
+      padding: 28px 34px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      overflow-y: auto;
+      opacity: 0;
+      transform: translateX(24px);
+      pointer-events: none;
+      transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .slide.is-prev {
+      transform: translateX(-24px);
+    }
+
+    .slide.is-active {
+      opacity: 1;
+      transform: translateX(0);
+      pointer-events: auto;
+      z-index: 2;
+    }
+
+    /* Slide Typography & Header */
+    .slide-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 13px;
+      border-bottom: 1px solid var(--border-subtle);
+      flex-shrink: 0;
+    }
+
+    .slide-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-cyan);
+      margin-bottom: 4px;
+    }
+
+    .slide h1,
+    .slide h2 {
+      font-size: clamp(21px, 2.05vw, 28px);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      color: var(--text-primary);
+    }
+
+    .slide-lead {
+      margin-top: 5px;
+      font-size: 14px;
+      color: var(--text-secondary);
+      max-width: 920px;
+    }
+
+    .asm-cluster {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 5px;
+      max-width: 320px;
+      flex-shrink: 0;
+    }
+
+    .asm-badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #bae6fd;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      white-space: nowrap;
+    }
+
+    .asm-badge.deferred {
+      color: #fde68a;
+      background: rgba(251, 191, 36, 0.11);
+      border-color: rgba(251, 191, 36, 0.3);
+    }
+
+    .asm-badge.critique {
+      color: #fecdd3;
+      background: rgba(251, 113, 133, 0.12);
+      border-color: rgba(251, 113, 133, 0.32);
+    }
+
+    /* Content Grids */
+    .slide-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      gap: 16px;
+      align-content: start;
+    }
+
+    .cols-2 {
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    }
+
+    .cols-2-wide-right {
+      grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+    }
+
+    .cols-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    /* Surfaces / Blocks */
+    .panel {
+      background: linear-gradient(180deg, rgba(16, 30, 51, 0.88), rgba(13, 24, 41, 0.92));
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .panel-title {
+      font-size: 13.5px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+    }
+
+    .panel p {
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.48;
+    }
+
+    .decision-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .decision-list li {
+      position: relative;
+      padding-left: 14px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    .decision-list li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 7px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--accent-cyan);
+    }
+
+    .decision-list li strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    /* Formula Box */
+    .formula-box {
+      background: var(--bg-formula);
+      border: 1px solid rgba(56, 189, 248, 0.24);
+      border-radius: 8px;
+      padding: 10px 13px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.6;
+      color: #dbeafe;
+      overflow-x: auto;
+    }
+
+    .formula-box .eq-comment {
+      display: block;
+      font-size: 10.5px;
+      color: var(--text-muted);
+      margin-bottom: 2px;
+    }
+
+    .eq-hl-cyan { color: var(--accent-cyan); font-weight: 600; }
+    .eq-hl-teal { color: var(--accent-teal); font-weight: 600; }
+    .eq-hl-amber { color: var(--accent-amber); font-weight: 600; }
+    .eq-hl-coral { color: var(--accent-coral); font-weight: 600; }
+
+    /* Compact Data Tables */
+    .spec-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    .spec-table th,
+    .spec-table td {
+      text-align: left;
+      padding: 7px 9px;
+      border-bottom: 1px solid rgba(125, 179, 224, 0.13);
+      vertical-align: top;
+    }
+
+    .spec-table th {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .spec-table td {
+      color: var(--text-secondary);
+    }
+
+    .spec-table td strong {
+      color: var(--text-primary);
+    }
+
+    .spec-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* Screenshot Figures */
+    .shot-figure {
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-formula);
+      border: 1px solid var(--border-medium);
+      border-radius: 10px;
+      overflow: hidden;
+      cursor: zoom-in;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .shot-figure:hover {
+      border-color: var(--accent-cyan);
+      box-shadow: 0 10px 28px rgba(3, 12, 26, 0.72);
+    }
+
+    .shot-figure img {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 395px;
+      object-fit: contain;
+      background: #060d17;
+    }
+
+    .shot-caption {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      background: rgba(13, 24, 41, 0.96);
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .zoom-hint {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--accent-cyan);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* SVG Diagram Container */
+    .diagram-frame {
+      background: var(--bg-formula);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .diagram-frame svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    /* Callout Banner */
+    .rationale-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: rgba(45, 212, 191, 0.08);
+      border: 1px solid rgba(45, 212, 191, 0.28);
+      font-size: 12.5px;
+      color: #ccfbf1;
+    }
+
+    .rationale-strip strong {
+      color: #5eead4;
+    }
+
+    /* Critique Grid on Slide 8 */
+    .critique-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 11px;
+    }
+
+    .critique-item {
+      background: linear-gradient(180deg, rgba(16, 30, 51, 0.9), rgba(11, 21, 36, 0.94));
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      padding: 11px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .critique-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .critique-title {
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--text-primary);
+    }
+
+    .critique-q {
+      font-size: 12.2px;
+      color: var(--text-secondary);
+      line-height: 1.44;
+    }
+
+    .critique-q code,
+    .panel code,
+    .decision-list code,
+    .spec-table code {
+      font-family: var(--font-mono);
+      font-size: 11.2px;
+      color: #bae6fd;
+      background: rgba(56, 189, 248, 0.1);
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+
+    /* Bottom Navigation Bar */
+    .deck-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 9px 22px;
+      background: rgba(10, 19, 34, 0.94);
+      border-top: 1px solid var(--border-subtle);
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    .footer-meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .kbd-chip {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-medium);
+      background: var(--bg-panel);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+
+    .nav-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .slide-counter {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      min-width: 64px;
+      text-align: center;
+    }
+
+    .nav-btn {
+      appearance: none;
+      border: 1px solid var(--border-medium);
+      background: var(--bg-panel);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    .nav-btn:hover:not(:disabled) {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: var(--border-strong);
+    }
+
+    .nav-btn:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+    }
+
+    /* Lightbox Modal for High-DPI Screenshots */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 8, 16, 0.88);
+      backdrop-filter: blur(6px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      z-index: 100;
+    }
+
+    .lightbox[hidden] {
+      display: none;
+    }
+
+    .lightbox-inner {
+      max-width: 94vw;
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .lightbox-inner img {
+      max-width: 94vw;
+      max-height: 82vh;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+    }
+
+    .lightbox-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      width: 100%;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+    }
+
+    /* Responsive Adjustments */
+    @media (max-width: 1060px) {
+      .cols-2,
+      .cols-2-wide-right,
+      .cols-3,
+      .critique-grid {
+        grid-template-columns: 1fr;
+      }
+      .progress-rail {
+        display: none;
+      }
+      .slide {
+        inset: 10px 12px;
+        padding: 20px;
+      }
+    }
+
+    /* Clean Print-to-PDF Layout */
+    @media print {
+      @page {
+        size: landscape;
+        margin: 9mm;
+      }
+
+      html,
+      body {
+        height: auto !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+        color: #0f172a !important;
+        font-size: 11.5px !important;
+      }
+
+      .deck-shell {
+        display: block !important;
+        height: auto !important;
+        width: 100% !important;
+      }
+
+      .deck-header,
+      .deck-footer,
+      .lightbox,
+      .zoom-hint {
+        display: none !important;
+      }
+
+      .deck-stage {
+        display: block !important;
+        padding: 0 !important;
+        overflow: visible !important;
+      }
+
+      .slide {
+        position: static !important;
+        opacity: 1 !important;
+        transform: none !important;
+        pointer-events: auto !important;
+        background: #ffffff !important;
+        color: #0f172a !important;
+        border: 1px solid #cbd5e1 !important;
+        box-shadow: none !important;
+        padding: 16px 20px !important;
+        margin: 0 0 12mm 0 !important;
+        page-break-after: always;
+        break-after: page;
+        overflow: visible !important;
+      }
+
+      .slide:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+
+      .slide h1,
+      .slide h2,
+      .panel-title,
+      .critique-title,
+      .decision-list li strong,
+      .spec-table td strong {
+        color: #0f172a !important;
+      }
+
+      .slide-lead,
+      .panel p,
+      .decision-list li,
+      .spec-table td,
+      .critique-q,
+      .shot-caption {
+        color: #334155 !important;
+      }
+
+      .slide-kicker {
+        color: #0369a1 !important;
+      }
+
+      .panel,
+      .critique-item,
+      .shot-figure,
+      .diagram-frame {
+        background: #f8fafc !important;
+        border-color: #cbd5e1 !important;
+        break-inside: avoid;
+      }
+
+      .formula-box {
+        background: #f1f5f9 !important;
+        border-color: #94a3b8 !important;
+        color: #0f172a !important;
+      }
+
+      .eq-hl-cyan,
+      .eq-hl-teal,
+      .eq-hl-amber,
+      .eq-hl-coral,
+      .critique-q code,
+      .panel code,
+      .decision-list code,
+      .spec-table code {
+        color: #0369a1 !important;
+        background: #e2e8f0 !important;
+      }
+
+      .asm-badge {
+        color: #0369a1 !important;
+        background: #e0f2fe !important;
+        border-color: #7dd3fc !important;
+      }
+
+      .rationale-strip {
+        background: #f0fdfa !important;
+        border-color: #5eead4 !important;
+        color: #115e59 !important;
+      }
+
+      .rationale-strip strong {
+        color: #0f766e !important;
+      }
+
+      .shot-figure img {
+        max-height: 230px !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="deck-shell">
+    <!-- Top Bar -->
+    <header class="deck-header">
+      <div class="deck-brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9" stroke-opacity="0.45" />
+            <circle cx="12" cy="12" r="4" />
+            <line x1="2" y1="12" x2="22" y2="12" stroke-opacity="0.6" />
+          </svg>
+        </div>
+        <span class="brand-name">Hybrid Fleet Capability Sizing</span>
+        <span class="brand-sep">/</span>
+        <span class="brand-sub">Process Briefing</span>
+        <span class="stage-pill">Phase 1c.1</span>
+      </div>
+
+      <nav class="progress-rail" id="progress-rail" aria-label="Slide jump navigation">
+        <button type="button" class="rail-step active" id="rail-btn-0" data-slide="0" title="1. Philosophy">01 · Intro</button>
+        <button type="button" class="rail-step" id="rail-btn-1" data-slide="1" title="2. Stage 0 Guardrails">02 · Stage 0</button>
+        <button type="button" class="rail-step" id="rail-btn-2" data-slide="2" title="3. Stage 1a Picket">03 · Stage 1a</button>
+        <button type="button" class="rail-step" id="rail-btn-3" data-slide="3" title="4. Stage 1b Tracking">04 · Stage 1b</button>
+        <button type="button" class="rail-step" id="rail-btn-4" data-slide="4" title="5. Stage 1c Effectors">05 · Stage 1c</button>
+        <button type="button" class="rail-step" id="rail-btn-5" data-slide="5" title="6. Phase 1c.1 Checks">06 · 1c.1</button>
+        <button type="button" class="rail-step" id="rail-btn-6" data-slide="6" title="7. Stage 2+ Scope">07 · Scope</button>
+        <button type="button" class="rail-step" id="rail-btn-7" data-slide="7" title="8. Open for Critique">08 · Critique</button>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="action-btn" id="btn-print-deck" title="Print or export all 8 slides cleanly to PDF">
+          <span>Print / PDF</span>
+        </button>
+        <a href="/" class="action-btn primary-link" id="btn-open-simulator" title="Open live interactive simulator">
+          <span>Live Simulator</span>
+          <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Slide Stage -->
+    <main class="deck-stage" id="deck-stage">
+      <!-- ================================================================== -->
+      <!-- SLIDE 1: Title & First-Principles Philosophy                       -->
+      <!-- ================================================================== -->
+      <section class="slide is-active" id="slide-1" aria-label="Slide 1: Title and First-Principles Philosophy">
+        <div class="slide-top">
+          <div>
+            <div class="slide-kicker">01 / 08 · Design Philosophy &amp; Mathematical Foundation</div>
+            <h1>First-Principles Hybrid Fleet Capability Sizing</h1>
+            <p class="slide-lead">
+              How we built an open-source, audit-ready ASW barrier, tracking, and engagement model using exact
+              <span class="mono">O(1)</span> closed-form geometry so research scientists can interrogate every equation and assumption.
+            </p>
+          </div>
+          <div class="asm-cluster">
+            <span class="asm-badge">ASM-001</span>
+            <span class="asm-badge">ASM-028</span>
+            <span class="asm-badge">SIMP-001</span>
+          </div>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">Why Reduced-Order O(1) Over 3D Wargame Simulation?</span>
+                <span class="asm-badge">ASM-001</span>
+              </div>
+              <ul class="decision-list">
+                <li>
+                  <strong>No Opaque Time-Stepping:</strong> Full 3D parabolic-equation acoustics + 6-DOF ASMD/UWW engines obscure sensitivity behind thousands of coupled state transitions and classified environmental inputs.
+                </li>
+                <li>
+                  <strong>Sub-Millisecond Continental Scaling:</strong> Solving chords, piecewise intercepts, and field tapers analytically in <code>O(1)</code> lets users sweep sliders smoothly across Canada-scale maritime corridors (<code>W = 30–500 km</code>).
+                </li>
+                <li>
+                  <strong>Explicit Derating Multipliers:</strong> Omitted propagation tails, thermocline shadowing, and terminal decoys are surfaced openly via <code>η = 0.75</code> (<code>ASM-005</code>), <code>P_eff</code> (<code>ASM-022</code>), and <code>R_engage</code> (<code>ASM-025</code>).
+                </li>
+                <li>
+                  <strong>End-to-End Traceability:</strong> Every constant in <code>backend/assumptions.py</code> carries a mandatory <code>ASM-xxx</code> ID mapped 1-to-1 to <code>ASSUMPTIONS.md</code> and <code>METHODOLOGY.md</code>.
+                </li>
+              </ul>
+            </div>
+
+            <div class="rationale-strip">
+              <div>
+                <strong>Core Sizing Invariant (ASM-028):</strong> Every sensor, tracker, and effector layer is solved for the <em>widest deployment spacing / standoff range</em> that still achieves deterministic handoff and neutralization.
+              </div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="diagram-frame">
+              <div class="panel-header" style="margin-bottom: 2px;">
+                <span class="panel-title">End-to-End Closed-Form Kill-Chain Pipeline</span>
+                <span class="mono" style="font-size: 11px; color: var(--text-muted);">Pure Python Engine → Stateless Canvas</span>
+              </div>
+              <svg viewBox="0 0 560 225" role="img" aria-label="Staged closed-form kill chain architecture diagram">
+                <rect x="8" y="14" width="168" height="92" rx="8" fill="#0d1b30" stroke="#38bdf8" stroke-opacity="0.45" />
+                <text x="20" y="34" fill="#38bdf8" font-family="monospace" font-size="10" font-weight="bold">STAGE 1a · BARRIER</text>
+                <text x="20" y="53" fill="#e8f1fb" font-family="sans-serif" font-size="12" font-weight="bold">2-Node Picket Cell</text>
+                <text x="20" y="71" fill="#9cb4cf" font-family="monospace" font-size="10">R_eff = η·k(v)·R_nom(L)</text>
+                <text x="20" y="88" fill="#9cb4cf" font-family="monospace" font-size="10">Saddle Δx_min → t_exp</text>
+
+                <line x1="176" y1="60" x2="196" y2="60" stroke="#38bdf8" stroke-width="1.8" />
+                <polygon points="196,60 190,56 190,64" fill="#38bdf8" />
+
+                <rect x="198" y="14" width="168" height="92" rx="8" fill="#0d1b30" stroke="#2dd4bf" stroke-opacity="0.45" />
+                <text x="210" y="34" fill="#2dd4bf" font-family="monospace" font-size="10" font-weight="bold">STAGE 1b · TRACKING</text>
+                <text x="210" y="53" fill="#e8f1fb" font-family="sans-serif" font-size="12" font-weight="bold">Max-Spacing Handoff</text>
+                <text x="210" y="71" fill="#9cb4cf" font-family="monospace" font-size="10">Post-exit r_AOU(t) ≤ R_tr</text>
+                <text x="210" y="88" fill="#9cb4cf" font-family="monospace" font-size="10">6 Archetypes · R_comms</text>
+
+                <line x1="366" y1="60" x2="386" y2="60" stroke="#2dd4bf" stroke-width="1.8" />
+                <polygon points="386,60 380,56 380,64" fill="#2dd4bf" />
+
+                <rect x="388" y="14" width="164" height="92" rx="8" fill="#0d1b30" stroke="#fb923c" stroke-opacity="0.55" />
+                <text x="400" y="34" fill="#fb923c" font-family="monospace" font-size="10" font-weight="bold">PHASE 1c · EFFECTORS</text>
+                <text x="400" y="53" fill="#e8f1fb" font-family="sans-serif" font-size="12" font-weight="bold">Dwell &amp; Derived Band</text>
+                <text x="400" y="71" fill="#9cb4cf" font-family="monospace" font-size="9.5">t_in_zone ≥ t_kill</text>
+                <text x="400" y="88" fill="#9cb4cf" font-family="monospace" font-size="9.5">P_eff · 1/P_eff · N_90</text>
+
+                <rect x="8" y="126" width="544" height="86" rx="8" fill="#091323" stroke="#7db3e0" stroke-opacity="0.24" />
+                <text x="20" y="147" fill="#fbbf24" font-family="monospace" font-size="10" font-weight="bold">PHASE 1c.1 COMBAT-SYSTEMS REALITY LAYER (CROSS-CUTTING)</text>
+                <text x="20" y="168" fill="#e8f1fb" font-family="monospace" font-size="9.6">• Cavitation k(v) &gt; 13 kt [ASM-009]</text>
+                <text x="284" y="168" fill="#e8f1fb" font-family="monospace" font-size="9.6">• Post-exit AOU &amp; re-acq [ASM-011/012]</text>
+                <text x="20" y="186" fill="#e8f1fb" font-family="monospace" font-size="9.6">• Straight sprint v_evade [ASM-009]</text>
+                <text x="284" y="186" fill="#e8f1fb" font-family="monospace" font-size="9.6">• Comms R_comms &amp; turn ψ [ASM-030]</text>
+                <text x="20" y="203" fill="#9cb4cf" font-family="monospace" font-size="9.6">• Active-capable mass [ASM-029]</text>
+                <text x="284" y="203" fill="#9cb4cf" font-family="monospace" font-size="9.6">• Even peer re-spacing [ASM-021]</text>
+              </svg>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">How to Read This Briefing</span>
+              </div>
+              <p>
+                Slides <strong>02–06</strong> walk chronologically through how each stage was constructed and why specific simplifications replaced heavier physics. Slide <strong>07</strong> documents intentional Stage 2+ exclusions, and Slide <strong>08</strong> isolates the highest-leverage equations open for S&amp;T peer critique.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 2: Stage 0 — Architecture & Guardrails                       -->
+      <!-- ================================================================== -->
+      <section class="slide" id="slide-2" aria-label="Slide 2: Stage 0 Architecture and Guardrails">
+        <div class="slide-top">
+          <div>
+            <div class="slide-kicker">02 / 08 · Stage 0 — Founding Charter &amp; Governance</div>
+            <h2>Architecture &amp; Engineering Guardrails</h2>
+            <p class="slide-lead">
+              Before writing application code, <code>PROJECT_SEED.md</code> locked in four structural constraints to keep capability sizing honest, modular, and reverse-engineerable.
+            </p>
+          </div>
+          <div class="asm-cluster">
+            <span class="asm-badge">ASM-001</span>
+            <span class="asm-badge deferred">ASM-007</span>
+            <span class="asm-badge deferred">ASM-016</span>
+            <span class="asm-badge">ASM-027</span>
+          </div>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">1. Capability-First &amp; Hull-Decoupled</span>
+              </div>
+              <p>
+                Nodes on the 2D water plane represent <strong>required acoustic apertures, dash speeds, tracking bubbles, and launch envelopes</strong> at geographic coordinates—never hard-wired vendor hulls. Hardware specs (e.g., array length <code>L</code> or torpedo speed <code>v_weapon</code>) emerge from threshold sliders.
+              </p>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">2. Strict Python Engine / Browser Renderer Split</span>
+              </div>
+              <p>
+                <code>barrier_model.py</code>, <code>tracking_model.py</code>, and <code>effector_model.py</code> are pure Python modules with zero web dependencies. <code>api.py</code> is a thin FastAPI wrapper, and the HTML5 Canvas UI only interpolates backend-computed waypoints—preventing split-brain physics in JavaScript.
+              </p>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">3. Staged Execution &amp; Deliberate Cost Deferral</span>
+                <span class="asm-badge deferred">ASM-007 / 016</span>
+              </div>
+              <p>
+                Early Stage 1a prototypes included placeholder node costs, which risked anchoring reviewers on arbitrary dollar figures before handoff kinematics, AOU expansion, and engagement geometry were physically sound. All costing was formally deferred until Stage 2+.
+              </p>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">Stochastic-Ready Parameter Containers (parameters.py)</span>
+              </div>
+              <p style="margin-bottom: 10px;">
+                Every slider and physical constant is instantiated as an immutable <code>ParamRange</code> carrying bounds, units, <code>assumption_id</code>, and distribution metadata so Monte Carlo sweeps can wrap Stage 1 without touching deterministic equations:
+              </p>
+              <div class="formula-box">
+                <span class="eq-comment"># backend/parameters.py — Frozen traceability &amp; distribution spec</span>
+                @dataclass(frozen=True)<br />
+                class <span class="eq-hl-cyan">ParamRange</span>:<br />
+                &nbsp;&nbsp;key: str; value: float; min_val: float; max_val: float<br />
+                &nbsp;&nbsp;unit: str; <span class="eq-hl-amber">assumption_id: str</span><br />
+                &nbsp;&nbsp;distribution: str = <span class="eq-hl-teal">"triangular"</span> &nbsp;# Stage 2+ MC hook
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">Repository Module Responsibility Matrix</span>
+              </div>
+              <table class="spec-table">
+                <thead>
+                  <tr>
+                    <th>Layer</th>
+                    <th>Files</th>
+                    <th>Design Contract</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Baselines</strong></td>
+                    <td><code>assumptions.py</code></td>
+                    <td>Single source of truth for 31 <code>ASM/SIMP</code> constants &amp; presets</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Physics</strong></td>
+                    <td><code>barrier_model.py</code><br /><code>tracking_model.py</code><br /><code>effector_model.py</code></td>
+                    <td>Deterministic <code>O(1)</code> equations, feasibility gates, &amp; asset sizing</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Transport</strong></td>
+                    <td><code>api.py</code></td>
+                    <td>Pydantic schema validation (<code>/api/config</code>, <code>/api/evaluate</code>)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Visuals</strong></td>
+                    <td><code>frontend/*.js</code></td>
+                    <td>Full-bleed 2D ocean canvas, hit-testing, &amp; timeline scrubber</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 3: Stage 1a — Front Passive Picket                           -->
+      <!-- ================================================================== -->
+      <section class="slide" id="slide-3" aria-label="Slide 3: Stage 1a Front Passive Picket">
+        <div class="slide-top">
+          <div>
+            <div class="slide-kicker">03 / 08 · Stage 1a — Acoustic Tripwire &amp; Periodic Symmetry</div>
+            <h2>Front Passive Picket &amp; Canonical Saddle Geometry</h2>
+            <p class="slide-lead">
+              Sizing a passive hydrophone barrier against a quiet nuclear submarine baseline while compressing corridor-wide geometry into a two-sensor canonical unit cell.
+            </p>
+          </div>
+          <div class="asm-cluster">
+            <span class="asm-badge">ASM-002</span>
+            <span class="asm-badge">ASM-003</span>
+            <span class="asm-badge">ASM-004</span>
+            <span class="asm-badge">ASM-005</span>
+            <span class="asm-badge">ASM-006</span>
+            <span class="asm-badge">ASM-017</span>
+          </div>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="formula-box">
+              <span class="eq-comment"># 1. Array-Length Power Law &amp; Confidence Derating [ASM-003, ASM-005, ASM-009]</span>
+              <span class="eq-hl-cyan">R_nom</span> = k_acoustic(v_sub) · R_base · (L / L_base)^α<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="eq-comment" style="display:inline;"># R_base = 18.0 km, L_base = 200 m, α = 0.45 (0.30–0.55)</span><br />
+              <span class="eq-hl-teal">R_eff</span> = η · R_nom &nbsp;&nbsp;<span class="eq-comment" style="display:inline;"># η = 0.75 default; cookie-cutter P_d = 1 inside R_eff</span><br /><br />
+              <span class="eq-comment"># 2. Worst-Case Midpoint Saddle Chord &amp; Exposure Window [ASM-006, ASM-017]</span>
+              <span class="eq-hl-amber">Δx_min</span> = 2 · √( max(0, R_eff² − (d / 2)²) )<br />
+              <span class="eq-hl-amber">t_exp</span> &nbsp;= Δx_min / v_sub &nbsp;&nbsp;<span class="eq-comment" style="display:inline;"># Corridor nodes: N_picket = ceil(W / d)</span>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">Key Stage 1a Modeling Decisions</span>
+              </div>
+              <ul class="decision-list">
+                <li>
+                  <strong>Open-Source Threat Anchor (<code>ASM-002</code>, <code>SIMP-001</code>):</strong> Project 885M (<em>Yasen-M</em> SSGN) quiet transit fixed at <code>v_quiet = 9.0 kt</code> (<code>16.67 km/h</code>) as worst-case radiated-noise baseline.
+                </li>
+                <li>
+                  <strong>Why Exponent <code>α = 0.45</code> (<code>ASM-003</code>):</strong> Captures ~3 dB passive array gain per aperture doubling under cylindrical/spherical transition spreading damped by absorption and transverse coherence limits.
+                </li>
+                <li>
+                  <strong>Cookie-Cutter + <code>η</code> Derating (<code>ASM-004</code>, <code>ASM-005</code>):</strong> Replaces full sonar-equation ROC integration with binary circle <code>R_eff = η·R_nom</code>, absorbing thermocline shadowing and classification delay into <code>η</code>.
+                </li>
+                <li>
+                  <strong>Canonical 2-Node Cell (<code>P-01</code>, <code>P-02</code>, <code>ASM-017</code>):</strong> Instead of cluttering the canvas with dozens of identical circles across <code>W = 120 km</code>, periodic symmetry evaluates the exact worst-case midpoint saddle at <code>x = 0</code> (with floor clamp <code>d ≥ 0.5·R_eff</code> and gap failure at <code>d ≥ 2·R_eff</code>).
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="diagram-frame">
+              <div class="panel-header" style="margin-bottom: 2px;">
+                <span class="panel-title">Canonical 2-Node Saddle Pinch-Point (d = 20 km, L = 200 m)</span>
+                <span class="mono" style="font-size: 11px; color: var(--accent-amber);">Δx_min = 18.1 km · t_exp = 65.2 min</span>
+              </div>
+              <svg viewBox="0 0 520 265" role="img" aria-label="Canonical 2-sensor passive barrier saddle chord geometry">
+                <!-- Picket axis -->
+                <line x1="24" y1="132" x2="496" y2="132" stroke="#6982a0" stroke-dasharray="5,5" stroke-opacity="0.55" />
+                <text x="32" y="124" fill="#6982a0" font-family="monospace" font-size="9.5">y = y_picket (0.35·D)</text>
+
+                <!-- R_nom dashed circles -->
+                <circle cx="195" cy="132" r="112" fill="none" stroke="#38bdf8" stroke-opacity="0.25" stroke-dasharray="4,4" />
+                <circle cx="325" cy="132" r="112" fill="none" stroke="#38bdf8" stroke-opacity="0.25" stroke-dasharray="4,4" />
+                <text x="86" y="54" fill="#6982a0" font-family="monospace" font-size="9.5">R_nom = 18.0 km</text>
+
+                <!-- R_eff solid circles -->
+                <circle cx="195" cy="132" r="88" fill="#38bdf8" fill-opacity="0.07" stroke="#38bdf8" stroke-width="1.6" />
+                <circle cx="325" cy="132" r="88" fill="#38bdf8" fill-opacity="0.07" stroke="#38bdf8" stroke-width="1.6" />
+                <text x="116" y="216" fill="#38bdf8" font-family="monospace" font-size="10">R_eff = 13.5 km (η=0.75)</text>
+
+                <!-- Overlap Lens highlight -->
+                <path d="M 260,73 A 88,88 0 0,1 260,191 A 88,88 0 0,1 260,73 Z" fill="#2dd4bf" fill-opacity="0.22" stroke="#2dd4bf" stroke-width="1.5" />
+
+                <!-- P-01 and P-02 nodes -->
+                <circle cx="195" cy="132" r="5" fill="#38bdf8" />
+                <text x="155" y="149" fill="#e8f1fb" font-family="monospace" font-size="10.5" font-weight="bold">P-01 (-d/2)</text>
+                <circle cx="325" cy="132" r="5" fill="#38bdf8" />
+                <text x="333" y="149" fill="#e8f1fb" font-family="monospace" font-size="10.5" font-weight="bold">P-02 (+d/2)</text>
+
+                <!-- Midpoint saddle transit track x = 0 -->
+                <line x1="260" y1="18" x2="260" y2="248" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="4,3" />
+                <line x1="260" y1="73" x2="260" y2="191" stroke="#fbbf24" stroke-width="3.2" />
+
+                <!-- Entry and Exit markers -->
+                <circle cx="260" cy="73" r="4.5" fill="#fbbf24" />
+                <text x="270" y="70" fill="#fbbf24" font-family="monospace" font-size="10" font-weight="bold">t = 0 (y_entry)</text>
+
+                <circle cx="260" cy="191" r="4.5" fill="#fbbf24" />
+                <text x="270" y="203" fill="#fbbf24" font-family="monospace" font-size="10" font-weight="bold">t = t_exp (y_exit)</text>
+
+                <text x="268" y="128" fill="#fef08a" font-family="monospace" font-size="10.5" font-weight="bold">Δx_min</text>
+              </svg>
+            </div>
+
+            <div class="rationale-strip">
+              <div>
+                <strong>Stage 1a Insight:</strong> At <code>d = 20 km</code> and <code>v_quiet = 9 kt</code>, the saddle yields <code>65.2 min</code> of passive contact—setting the exact time budget that behind-picket trackers must beat in Stage 1b.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 4: Stage 1b — Behind-Picket Tracking                         -->
+      <!-- ================================================================== -->
+      <section class="slide" id="slide-4" aria-label="Slide 4: Stage 1b Behind-Picket Tracking">
+        <div class="slide-top">
+          <div>
+            <div class="slide-kicker">04 / 08 · Stage 1b / 1b.v2 — Pursuit Kinematics &amp; Distributed Fields</div>
+            <h2>Behind-Picket Tracking, Leapfrog &amp; Field Tapering</h2>
+            <p class="slide-lead">
+              Converting a passive barrier cue into sustained fire-control tracking across six capability archetypes—without cheating launch timing or ignoring gap formation.
+            </p>
+          </div>
+          <div class="asm-cluster">
+            <span class="asm-badge">ASM-010</span>
+            <span class="asm-badge">ASM-012</span>
+            <span class="asm-badge">ASM-013</span>
+            <span class="asm-badge">ASM-018</span>
+            <span class="asm-badge">ASM-021</span>
+          </div>
+        </div>
+
+        <div class="slide-body cols-2-wide-right">
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">Iterative Refinements Built in Stage 1b → 1b.v2</span>
+              </div>
+              <ul class="decision-list">
+                <li>
+                  <strong>Separating <code>v_sprint</code> vs. <code>v_track</code> (<code>ASM-010</code>):</strong> Fast surface hulls/USVs dash at <code>22–28 kt</code> to intercept, but tow/operate sonar effectively at lower pacing speeds (<code>12–14 kt</code>). Options dynamically grey out when <code>v_track &lt; v_sub</code> (e.g., against a <code>25 kt</code> sprinting SSGN).
+                </li>
+                <li>
+                  <strong>Honest Standby Launch (<code>ASM-012</code>):</strong> Trackers wait at behind-picket patrol offsets and dispatch strictly after C2 classification delay <code>t_cue = 2.0 min</code>—no teleporting onto <code>t = 0</code>.
+                </li>
+                <li>
+                  <strong>2-Helo Alternating Dipping Leapfrog (<code>ASM-013</code>):</strong> Upgraded single-icon helos to an explicit <code>HELO-A</code> / <code>HELO-B</code> pair (<code>t_dip = 6 min</code>) where one hovers active while its partner arcs ahead—enforcing at most 1–2 active sonar rings at any instant.
+                </li>
+                <li>
+                  <strong>Trajectory-Aware UUV Tapering + Even Re-Spacing (<code>ASM-018</code>, <code>ASM-021</code>):</strong> Deeper UUV tiers exploit lateral glide lead <code>Δy_r · (v_uuv / v_sub)</code> to require fewer columns, while remaining peers glide over <code>t_recover = 10 min</code> to close vacated gaps: <code>S_respaced = W / (N_cols − 1)</code>.
+                </li>
+              </ul>
+            </div>
+
+            <div class="formula-box">
+              <span class="eq-comment"># 6 Behind-Picket Archetypes &amp; Feasibility Gates [ASM-010..015]</span>
+              • <span class="eq-hl-cyan">USV / Crewed SSK</span>: v_sprint &gt; v_sub &amp; v_track ≥ v_sub<br />
+              • <span class="eq-hl-teal">2-Helo Dipping</span>: &nbsp;&nbsp;2·h_hop / (t_dip + h_hop/v_sprint) ≥ v_sub<br />
+              • <span class="eq-hl-amber">UUV Relay Field</span>: &nbsp;1.5·R_track_eff / v_sub ≥ 4.0 min dwell<br />
+              • <span class="eq-hl-coral">MPA / Rocket*</span>: &nbsp;&nbsp;&nbsp;v_sprint &gt; 3·v_sub &amp; static dwell ≥ 2.0 min
+            </div>
+          </div>
+
+          <div class="stack">
+            <figure
+              class="shot-figure"
+              id="fig-stage1b"
+              data-fullsrc="/static/assets/stage1ab_picket_handoff.png"
+              data-caption="Stage 1a + 1b Live Simulator: P-01/P-02 passive saddle chord (Δx_min = 18.1 km) handing off to an alternating HELO-A / HELO-B dipping sonar leapfrog pair."
+            >
+              <img
+                src="/static/assets/stage1ab_picket_handoff.png"
+                alt="Simulator screenshot showing canonical 2-node passive picket and 2-helo dipping sonar leapfrog tracking"
+              />
+              <figcaption class="shot-caption">
+                <span><strong>Live Simulator (Stage 1a + 1b):</strong> <code>P-01/P-02</code> saddle cue + <code>HELO-A/B</code> alternating dipping leapfrog</span>
+                <span class="zoom-hint">[Click to Zoom]</span>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 5: Stage 1c — Effectors & Derived Engagement Band            -->
+      <!-- ================================================================== -->
+      <section class="slide" id="slide-5" aria-label="Slide 5: Stage 1c Effectors and Derived Engagement Band">
+        <div class="slide-top">
+          <div>
+            <div class="slide-kicker">05 / 08 · Phase 1c — Closing the Kill Chain</div>
+            <h2>Deterministic Effectors &amp; Derived Engagement Band</h2>
+            <p class="slide-lead">
+              Replacing arbitrary manual prosecution lines with a physics-derived engagement band anchored at tracking handoff, paired with stochastic-ready salvo metrics.
+            </p>
+          </div>
+          <div class="asm-cluster">
+            <span class="asm-badge">ASM-019</span>
+            <span class="asm-badge">ASM-022</span>
+            <span class="asm-badge">ASM-023</span>
+            <span class="asm-badge">ASM-024</span>
+            <span class="asm-badge">ASM-025</span>
+            <span class="asm-badge">ASM-026</span>
+          </div>
+        </div>
+
+        <div class="slide-body cols-2-wide-right">
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">Why Manual <code>D_prosecute</code> Was Deleted</span>
+                <span class="asm-badge">ASM-019 / 024</span>
+              </div>
+              <p>
+                Drawing a static firing line was physically backwards: true engagement depth is an <em>output</em> of when tracker handoff occurs (<code>y_handoff</code>), fire-control lock latency (<code>t_fc = 60 s</code>), weapon time-of-flight, required terminal dwell (<code>t_kill</code>), and submarine evasive speed:
+              </p>
+              <div class="formula-box" style="margin-top: 8px;">
+                <span class="eq-hl-amber">Δy_band</span> = y_neutralized − y_handoff &nbsp;<span class="eq-comment" style="display:inline;"># Derived along ψ</span><br />
+                <span class="eq-hl-cyan">E[Shots]</span> = 1 / P_eff_eff, &nbsp;&nbsp;<span class="eq-hl-teal">N_90</span> = ⌈ ln(0.10) / ln(1 − P_eff_eff) ⌉
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">4 Hull-Decoupled Effector Archetypes</span>
+                <span class="asm-badge">ASM-025 / 026</span>
+              </div>
+              <table class="spec-table">
+                <thead>
+                  <tr>
+                    <th>Archetype</th>
+                    <th>Envelope / Speed</th>
+                    <th>Dwell &amp; Nominal <code>P_eff</code></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Torpedo (Homing)</strong></td>
+                    <td><code>R_launch 18 km</code> · <code>R_eng 3.0 km</code> · <code>45 kt</code></td>
+                    <td><code>t_kill 3.0m</code> · <code>P_eff 0.65</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Depth Charge / ASW</strong></td>
+                    <td><code>R_launch 8 km</code> · <code>R_eng 0.8 km</code> · <code>120 kt</code></td>
+                    <td><code>t_kill 1.0m</code> · <code>P_eff 0.35</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Stand-Off (ASROC)</strong></td>
+                    <td><code>R_launch 45 km</code> · <code>R_eng 2.5 km</code> · <code>450 kt</code></td>
+                    <td><code>t_kill 2.5m</code> · <code>P_eff 0.55</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Loitering Field</strong></td>
+                    <td>Tapered <code>R_loiter 3.5 km</code> · <code>v 6.0 kt</code></td>
+                    <td><code>t_kill 2.0m</code> · <code>P_eff 0.50</code> · <code>EXPENDED</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="stack">
+            <figure
+              class="shot-figure"
+              id="fig-phase1c"
+              data-fullsrc="/static/assets/uuv_loitering_rcomms.png"
+              data-caption="Stage 1b.v2 + Phase 1c Live Simulator: Tapered UUV Relay Field + Loitering Underwater Munitions Field with underwater R_comms links, EXPENDED marker, and even peer re-spacing."
+            >
+              <img
+                src="/static/assets/uuv_loitering_rcomms.png"
+                alt="Simulator screenshot showing tapered UUV relay field and loitering underwater munitions field with R_comms acoustic links"
+              />
+              <figcaption class="shot-caption">
+                <span><strong>Live Simulator (Field Mode):</strong> Tapered UUV + Loitering Field, <code>R_comms</code> links &amp; peer re-spacing</span>
+                <span class="zoom-hint">[Click to Zoom]</span>
+              </figcaption>
+            </figure>
+            <div class="rationale-strip">
+              <div>
+                <strong>Co-Location Hook (ASM-026):</strong> Loitering munitions stay decoupled from UUV sensors in Stage 1 via <code>platform_group_id</code> so Stage 2 costing can test shared-bus vs. separate-hull tradeoffs cleanly.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 6: Phase 1c.1 — Combat-Systems Reality Checks                -->
+      <!-- ================================================================== -->
+      <section class="slide" id="slide-6" aria-label="Slide 6: Phase 1c.1 Combat-Systems Reality Checks">
+        <div class="slide-top">
+          <div>
+            <div class="slide-kicker">06 / 08 · Phase 1c.1 — Tactical &amp; Combat-Systems Audit</div>
+            <h2>Combat-Systems Reality Checks (Still Strictly O(1))</h2>
+            <p class="slide-lead">
+              Operational review of Phase 1c identified five tactical artifacts—each resolved analytically without adding numerical search loops.
+            </p>
+          </div>
+          <div class="asm-cluster">
+            <span class="asm-badge">ASM-009</span>
+            <span class="asm-badge">ASM-011</span>
+            <span class="asm-badge">ASM-025</span>
+            <span class="asm-badge">ASM-028</span>
+            <span class="asm-badge">ASM-029</span>
+            <span class="asm-badge">ASM-030</span>
+          </div>
+        </div>
+
+        <div class="slide-body cols-2-wide-right">
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">5 High-Impact Corrections in Phase 1c.1</span>
+              </div>
+              <ul class="decision-list">
+                <li>
+                  <strong>Post-Exit AOU &amp; Max-Spacing Re-Acquisition (<code>ASM-011</code>, <code>ASM-028</code>):</strong> While inside <code>P-01/P-02</code>, AOU stays bounded at <code>r_0 = 2.5 km</code> and expands linearly only after <code>t_exp</code>. Allowing re-acquisition up to <code>r_AOU(t) ≤ R_track_eff</code> widens USV lateral spacing <code>S_lat</code> up to ~<code>140 km</code>.
+                </li>
+                <li>
+                  <strong>Continuous Cavitation Curve (<code>ASM-009</code>):</strong> Replaced binary sprint multiplier with smooth <code>k(v) = min(2.20, (v / 13 kt)^0.85)</code> above <code>13 kt</code> (<code>1.74×</code> at <code>25 kt</code>).
+                </li>
+                <li>
+                  <strong>Straight-Line <code>v_evade</code> Sprint on Lock (<code>ASM-009</code>):</strong> Submarine accelerates straight to <code>v_evade = 25 kt</code> at <code>t_handoff</code>; homing torpedoes must satisfy <code>v_weapon &gt; v_evade</code>.
+                </li>
+                <li>
+                  <strong><code>R_engage</code> Dwell Gate &amp; Basket Penalty (<code>ASM-025</code>):</strong> Non-homing/loitering hits require <code>2·R_engage / v_evade ≥ t_kill</code>; if <code>r_AOU &gt; R_engage</code>, <code>P_eff</code> scales by <code>(R_engage / r_AOU)²</code>.
+                </li>
+                <li>
+                  <strong>Underwater <code>R_comms</code> + Heading <code>ψ ∈ [-Δψ, +Δψ]</code> (<code>ASM-030</code>):</strong> Full field tapering requires tier spacing <code>Δy_cell ≤ R_comms</code> (<code>15 km</code>); when unlinked, tapering is penalized by <code>−tan(Δψ)</code> and UUVs must surface.
+                </li>
+              </ul>
+            </div>
+
+            <div class="formula-box">
+              <span class="eq-hl-teal">t_max_handoff</span> = t_exp + max(0, (R_track_eff − r_0) / v_sub)<br />
+              <span class="eq-hl-cyan">m_taper</span> = v_uuv/v_sub <span class="eq-comment" style="display:inline;">(linked)</span> &nbsp;|&nbsp; max(0, v_uuv/v_sub − tan Δψ) <span class="eq-comment" style="display:inline;">(blind)</span>
+            </div>
+          </div>
+
+          <div class="stack">
+            <figure
+              class="shot-figure"
+              id="fig-phase1c1"
+              data-fullsrc="/static/assets/phase1c1_angled_neutralized.png"
+              data-caption="Phase 1c.1 Live Simulator: Post-exit heading ψ = +16° inside ±15° cone, post-exit USV re-acquisition (r_AOU = 4.6 km → 0.43× basket derating), straight-line 25 kt evade sprint, and Outputs telemetry."
+            >
+              <img
+                src="/static/assets/phase1c1_angled_neutralized.png"
+                alt="Simulator screenshot showing angled post-exit trajectory, post-exit AOU basket derating warning, and Phase 1c.1 Outputs tab"
+              />
+              <figcaption class="shot-caption">
+                <span><strong>Live Simulator (Phase 1c.1):</strong> Post-exit re-acq, <code>ψ = +16°</code> evade, &amp; basket-derated <code>P_eff</code></span>
+                <span class="zoom-hint">[Click to Zoom]</span>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 7: Explicit Scope Boundaries & Stage 2+ Architecture         -->
+      <!-- ================================================================== -->
+      <section class="slide" id="slide-7" aria-label="Slide 7: Scope Discipline and Stage 2+ Roadmap">
+        <div class="slide-top">
+          <div>
+            <div class="slide-kicker">07 / 08 · Scope Boundaries &amp; Extensibility Hooks</div>
+            <h2>What Was Deliberately Deferred—and Why</h2>
+            <p class="slide-lead">
+              Strict staged gating prevented unvalidated logistics or cost assumptions from masking kinematic behaviors during Stage 1, while pre-wiring clean interfaces for Stage 2+.
+            </p>
+          </div>
+          <div class="asm-cluster">
+            <span class="asm-badge deferred">ASM-007</span>
+            <span class="asm-badge deferred">ASM-008</span>
+            <span class="asm-badge deferred">ASM-016</span>
+            <span class="asm-badge deferred">ASM-020</span>
+            <span class="asm-badge deferred">ASM-027</span>
+          </div>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">Explicit Stage 2+ Deferrals Logged in ASSUMPTIONS.md</span>
+                <span class="asm-badge deferred">Deferred</span>
+              </div>
+              <table class="spec-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Deferred Factor</th>
+                    <th>Why Excluded from Stage 1</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>ASM-008</code></td>
+                    <td><strong>Fuel, Battery &amp; Endurance Cutoffs</strong></td>
+                    <td>Isolates pure kinematic reach &amp; field geometry before applying kWh / sortie reliefs.</td>
+                  </tr>
+                  <tr>
+                    <td><code>ASM-020</code></td>
+                    <td><strong>MPA Ladder-Track Range Overhead</strong></td>
+                    <td>Reserved as an explicit Stage 2 range multiplier once aircraft sortie radius is modeled.</td>
+                  </tr>
+                  <tr>
+                    <td><code>ASM-007</code><br /><code>ASM-016</code></td>
+                    <td><strong>"Moneyball" Cost-per-Corridor</strong></td>
+                    <td>Unit procurement &amp; sustainment curves require endurance relief ratios + salvo counts (<code>N_90</code>) first.</td>
+                  </tr>
+                  <tr>
+                    <td><code>ASM-027</code></td>
+                    <td><strong>Wave-2 Subs, Drift &amp; Static Mines</strong></td>
+                    <td>Even peer re-spacing (<code>ASM-021</code>) establishes the deterministic state transition needed for multi-wave arrivals.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">Pre-Wired Python Hooks Ready for Stage 2+</span>
+              </div>
+              <ul class="decision-list">
+                <li>
+                  <strong>Monte Carlo Sweep Hook (<code>ParamRange.distribution</code>):</strong> Every input slider already carries min/nominal/max bounds and distribution type so Latin-Hypercube or Bernoulli sweeps can call <code>evaluate_barrier → evaluate_tracking → evaluate_effector</code> 10,000× in seconds.
+                </li>
+                <li>
+                  <strong>Stochastic Engagement Hook (<code>EffectorOutcome</code>):</strong> Reports deterministic timeline hit/miss alongside <code>p_eff_effective</code>, <code>expected_shots = 1 / P_eff</code>, and <code>shots_for_90pct</code> (<code>N_90</code>).
+                </li>
+                <li>
+                  <strong>Platform Co-Location Hook (<code>platform_group_id</code>):</strong> Every tracker and effector carries an explicit group tag (e.g., <code>tracker_uuv_field</code> vs. <code>effector_loiter_field</code>) to evaluate modular payload sharing vs. dedicated hulls.
+                </li>
+                <li>
+                  <strong>Geographic Map Projection Ready:</strong> Planar <code>(x_km, y_km)</code> coordinates map directly via local tangent-plane transform onto real GIUK / Arctic / Pacific choke-point bathymetry tiles.
+                </li>
+              </ul>
+            </div>
+
+            <div class="rationale-strip">
+              <div>
+                <strong>Verification Baseline:</strong> All 24 deterministic unit &amp; API contract tests in <code>tests/</code> execute in <code>&lt; 0.1 s</code> with zero external test dependencies.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 8: Open for Critique (S&T Peer Review)                       -->
+      <!-- ================================================================== -->
+      <section class="slide" id="slide-8" aria-label="Slide 8: Open for Critique S&T Peer Review">
+        <div class="slide-top">
+          <div>
+            <div class="slide-kicker">08 / 08 · S&amp;T Peer-Review Agenda</div>
+            <h2>Open for Critique: High-Leverage Assumptions &amp; Equations</h2>
+            <p class="slide-lead">
+              Six specific physical simplifications drive the bulk of fleet sizing sensitivity—we invite acoustic and operations-research scientists to challenge and calibrate them.
+            </p>
+          </div>
+          <div class="asm-cluster">
+            <span class="asm-badge critique">Peer Review</span>
+            <span class="asm-badge">METHODOLOGY.md</span>
+          </div>
+        </div>
+
+        <div class="slide-body">
+          <div class="critique-grid">
+            <div class="critique-item">
+              <div class="critique-head">
+                <span class="critique-title">1. Aperture Power-Law &amp; Scalar <code>η</code> vs. SVP Ducting</span>
+                <span class="asm-badge critique">ASM-003..005</span>
+              </div>
+              <p class="critique-q">
+                Does <code>R_nom ∝ L^0.45</code> with isotropic cookie-cutter <code>η = 0.75</code> adequately bracket Arctic under-ice / North Atlantic convergence-zone propagation, or should Stage 2 introduce environment-specific <code>(α, η)</code> presets and smooth <code>P_d(r)</code> roll-off?
+              </p>
+            </div>
+
+            <div class="critique-item">
+              <div class="critique-head">
+                <span class="critique-title">2. Pump-Jet Cavitation Onset &amp; Slope</span>
+                <span class="asm-badge critique">ASM-009</span>
+              </div>
+              <p class="critique-q">
+                Passive range boost starts at <code>v_cav = 13.0 kt</code> with <code>(v / v_cav)^0.85</code> capped at <code>2.20×</code>. For a modern pump-jet SSGN (<em>Yasen-M</em>), should incipient cavitation onset shift to <code>15–18 kt</code> with a steeper post-onset exponent?
+              </p>
+            </div>
+
+            <div class="critique-item">
+              <div class="critique-head">
+                <span class="critique-title">3. Constant In-Lens <code>r_0</code> &amp; Circular Post-Exit AOU</span>
+                <span class="asm-badge critique">ASM-006 / 011</span>
+              </div>
+              <p class="critique-q">
+                In-barrier cross-fix error is held constant at <code>r_0 = 2.5 km</code> (omitting collinear baseline GDOP), and post-exit AOU grows as a full disk <code>r_0 + v_sub·Δt</code> even though heading is bounded to <code>±Δψ</code>—over-penalizing buoy seeding and basket ratio?
+              </p>
+            </div>
+
+            <div class="critique-item">
+              <div class="critique-head">
+                <span class="critique-title">4. Active Sonar Counter-Detection Lead</span>
+                <span class="asm-badge critique">ASM-009 / 029</span>
+              </div>
+              <p class="critique-q">
+                Affordable-mass trackers use best-mode active sonar without penalty, and the submarine evades only at <code>t_handoff</code>. In practice, one-way active pings alert the threat at <code>2–3× R_track_eff</code>—how much should pre-lock counter-detection shrink <code>S_lat</code>?
+              </p>
+            </div>
+
+            <div class="critique-item">
+              <div class="critique-head">
+                <span class="critique-title">5. Standoff Torpedo Run-Down vs. Fixed <code>R_engage</code></span>
+                <span class="asm-badge critique">ASM-025</span>
+              </div>
+              <p class="critique-q">
+                Homing torpedoes pass dwell whenever <code>v_weapon &gt; v_evade</code> inside <code>R_launch + R_engage</code>. Should terminal capture circle <code>R_engage</code> and <code>P_eff</code> decay explicitly with launch fraction <code>D_launch / R_launch</code> to reflect battery run-out in a <code>25–31 kt</code> tail-chase?
+              </p>
+            </div>
+
+            <div class="critique-item">
+              <div class="critique-head">
+                <span class="critique-title">6. Binary <code>R_comms</code> Step &amp; Cubic UUV Dash Power</span>
+                <span class="asm-badge critique">ASM-008 / 030</span>
+              </div>
+              <p class="critique-q">
+                Acoustic relay switches sharply at <code>Δy_cell ≤ R_comms</code> (<code>15 km</code>) without packet loss/latency, and lateral <code>4–6 kt</code> glides ignore <code>P ∝ v³</code> battery draw. What acoustic modem duty-cycle and kWh hotel-load curves should anchor Stage 2?
+              </p>
+            </div>
+          </div>
+
+          <div class="rationale-strip">
+            <div>
+              <strong>Audit &amp; Test Live:</strong> Full derivations live in <code>METHODOLOGY.md</code> and <code>ASSUMPTIONS.md</code>. Open the <a href="/" style="color:#5eead4; font-weight:650;">Interactive Simulator ↗</a> to stress-test any parameter bound in real time.
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Controls -->
+    <footer class="deck-footer">
+      <div class="footer-meta">
+        <span>Navigate: <span class="kbd-chip">←</span> <span class="kbd-chip">→</span> or <span class="kbd-chip">Space</span></span>
+        <span>·</span>
+        <span>Click any simulator figure to inspect full 2× resolution</span>
+      </div>
+
+      <div class="nav-controls">
+        <button type="button" class="nav-btn" id="btn-prev-slide" aria-label="Previous slide">← Previous</button>
+        <span class="slide-counter" id="slide-counter" aria-live="polite">01 / 08</span>
+        <button type="button" class="nav-btn" id="btn-next-slide" aria-label="Next slide">Next →</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- High-Resolution Screenshot Lightbox -->
+  <div class="lightbox" id="shot-lightbox" role="dialog" aria-modal="true" aria-label="Expanded simulator screenshot" hidden>
+    <div class="lightbox-inner">
+      <img id="lightbox-img" src="" alt="" />
+      <div class="lightbox-bar">
+        <span id="lightbox-caption"></span>
+        <button type="button" class="action-btn" id="btn-close-lightbox">Close (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const slides = Array.from(document.querySelectorAll(".slide"));
+      const railButtons = Array.from(document.querySelectorAll(".rail-step"));
+      const prevBtn = document.getElementById("btn-prev-slide");
+      const nextBtn = document.getElementById("btn-next-slide");
+      const counterEl = document.getElementById("slide-counter");
+      const printBtn = document.getElementById("btn-print-deck");
+
+      const lightbox = document.getElementById("shot-lightbox");
+      const lightboxImg = document.getElementById("lightbox-img");
+      const lightboxCaption = document.getElementById("lightbox-caption");
+      const closeLightboxBtn = document.getElementById("btn-close-lightbox");
+
+      let currentIndex = 0;
+
+      function parseHashSlide() {
+        const match = /^#slide-(\d+)$/.exec(window.location.hash);
+        if (!match) return 0;
+        const idx = Number(match[1]) - 1;
+        return idx >= 0 && idx < slides.length ? idx : 0;
+      }
+
+      function renderSlide(targetIndex, updateHash = true) {
+        const clamped = Math.max(0, Math.min(slides.length - 1, targetIndex));
+        currentIndex = clamped;
+
+        slides.forEach((slide, idx) => {
+          slide.classList.toggle("is-active", idx === currentIndex);
+          slide.classList.toggle("is-prev", idx < currentIndex);
+          slide.setAttribute("aria-hidden", String(idx !== currentIndex));
+        });
+
+        railButtons.forEach((btn, idx) => {
+          const active = idx === currentIndex;
+          btn.classList.toggle("active", active);
+          if (active) {
+            btn.setAttribute("aria-current", "step");
+          } else {
+            btn.removeAttribute("aria-current");
+          }
+        });
+
+        const num = String(currentIndex + 1).padStart(2, "0");
+        const tot = String(slides.length).padStart(2, "0");
+        counterEl.textContent = `${num} / ${tot}`;
+
+        prevBtn.disabled = currentIndex === 0;
+        nextBtn.disabled = currentIndex === slides.length - 1;
+
+        if (updateHash) {
+          history.replaceState(null, "", `#slide-${currentIndex + 1}`);
+        }
+      }
+
+      prevBtn.addEventListener("click", () => renderSlide(currentIndex - 1));
+      nextBtn.addEventListener("click", () => renderSlide(currentIndex + 1));
+
+      railButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          renderSlide(Number(btn.dataset.slide));
+        });
+      });
+
+      printBtn.addEventListener("click", () => {
+        window.print();
+      });
+
+      /* Lightbox zoom for simulator screenshots */
+      document.querySelectorAll(".shot-figure").forEach((fig) => {
+        fig.addEventListener("click", () => {
+          const src = fig.dataset.fullsrc;
+          const cap = fig.dataset.caption || "";
+          const img = fig.querySelector("img");
+          lightboxImg.src = src;
+          lightboxImg.alt = img ? img.alt : "Expanded simulator screenshot";
+          lightboxCaption.textContent = cap;
+          lightbox.hidden = false;
+        });
+      });
+
+      function closeLightbox() {
+        lightbox.hidden = true;
+        lightboxImg.src = "";
+      }
+
+      closeLightboxBtn.addEventListener("click", closeLightbox);
+      lightbox.addEventListener("click", (e) => {
+        if (e.target === lightbox) closeLightbox();
+      });
+
+      /* Keyboard navigation */
+      window.addEventListener("keydown", (e) => {
+        if (!lightbox.hidden) {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            closeLightbox();
+          }
+          return;
+        }
+        if (e.target && ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) {
+          return;
+        }
+        if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") {
+          if (e.key === " " && e.target && e.target.tagName === "BUTTON") return;
+          e.preventDefault();
+          renderSlide(currentIndex + 1);
+        } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+          e.preventDefault();
+          renderSlide(currentIndex - 1);
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          renderSlide(0);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          renderSlide(slides.length - 1);
+        }
+      });
+
+      window.addEventListener("hashchange", () => {
+        renderSlide(parseHashSlide(), false);
+      });
+
+      renderSlide(parseHashSlide(), false);
+    })();
+  </script>
+</body>
+</html>
