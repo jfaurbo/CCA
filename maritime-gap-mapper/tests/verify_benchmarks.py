@@ -147,6 +147,21 @@ def main():
         pill_text = page.locator("#hero-status-pill").inner_text()
         assert "Landlocked" in pill_text, f"Expected Landlocked badge, got: {pill_text}"
 
+        # 7b. Polar & Intercontinental Shift: Australia vs South Africa (2,500 km Red MRBM, All-Domain vs Surface Denial)
+        r_zaf_0 = run_case("7b-1. South Africa (0 km MRBM)", {"targets": ["ZAF"], "mrbmTargetKm": 0})
+        r_zaf_2500 = run_case("7b-2. South Africa (2,500 km MRBM)", {"targets": ["ZAF"], "mrbmTargetKm": 2500}, "07b_zaf_2500km.png")
+        r_aus_zaf_sd = run_case(
+            "7b-3. Australia vs South Africa — Surface Denial (2,500 km Red / 1,500 km Blue)",
+            {"targets": ["ZAF"], "blockaders": ["AUS"], "mrbmTargetKm": 2500, "mrbmBlockaderKm": 1500, "containmentDomain": "surface_denial"},
+            "07b_aus_vs_zaf_sd.png",
+        )
+        # Verify barriers snap to intercontinental chokepoints (Brazil-W.Africa + Drake Passage + Sri Lanka/Australia-Antarctica) instead of hugging a 9,000+ nm bubble!
+        assert r_zaf_2500["totals_nm"]["naval_total_nm"] < 7000, f"ZAF 2500km failed to snap to global chokepoints: {r_zaf_2500['totals_nm']}"
+        assert r_aus_zaf_sd["totals_nm"]["naval_total_nm"] < r_zaf_2500["totals_nm"]["naval_total_nm"]
+        assert r_aus_zaf_sd["totals_nm"]["land_denied_coverage_nm"] > 1000
+        zaf_isos = {g["anchor_a"]["iso3"] for g in r_aus_zaf_sd["gaps"]} | {g["anchor_b"]["iso3"] for g in r_aus_zaf_sd["gaps"]}
+        assert "BRA" in zaf_isos and "ATA" in zaf_isos and "LKA" in zaf_isos, f"Expected BRA/ATA/LKA intercontinental anchors, got: {zaf_isos}"
+
         # 8. UX Audit: 3D Globe + Dark Mode + Drawer Collapse/Expand + Export JSON Schema
         run_case("8a. NATO vs Russia (3D Globe + Tactical Dark)", {"targets": ["RUS"], "blockaders": ["USA", "CAN", "GBR", "FRA", "NOR", "GRL", "ISL", "DNK", "TUR"], "mrbmTargetKm": 1500})
         page.evaluate("() => { window.__MGM_API__.setProjection('3d'); window.__MGM_API__.setTheme('dark'); }")

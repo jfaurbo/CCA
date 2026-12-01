@@ -2390,9 +2390,11 @@ body.drawer-open #map-controls {
       const e = cutEdgeIndices[i];
       const p1 = [G.edgeDLon1[e] * 0.01, G.edgeDLat1[e] * 0.01];
       const p2 = [G.edgeDLon2[e] * 0.01, G.edgeDLat2[e] * 0.01];
+      const xyz1 = lonLatToXYZ(p1[0], p1[1]);
+      const xyz2 = lonLatToXYZ(p2[0], p2[1]);
       const segIdx = segs.length;
       segs.push({
-        e, p1, p2,
+        e, p1, p2, xyz1, xyz2,
         anc1: G.edgeAnc1[e],
         anc2: G.edgeAnc2[e],
         straitId: G.edgeStraitId[e],
@@ -2400,34 +2402,39 @@ body.drawer-open #map-controls {
         lenNm: G.edgeLenNm10[e] * 0.1,
         used: false,
       });
-      const addKey = (p, endId) => {
-        const kx = Math.round(p[0] * 12);
-        const ky = Math.round(p[1] * 12);
-        const key = kx + "," + ky;
+      const addKey = (p, v, endId) => {
+        const kx = Math.round(v[0] * 140);
+        const ky = Math.round(v[1] * 140);
+        const kz = Math.round(v[2] * 140);
+        const key = kx + "," + ky + "," + kz;
         let arr = buckets.get(key);
         if (!arr) { arr = []; buckets.set(key, arr); }
         arr.push({ segIdx, endId, p });
       };
-      addKey(p1, 0);
-      addKey(p2, 1);
+      addKey(p1, xyz1, 0);
+      addKey(p2, xyz2, 1);
     }
 
     function findMatchingSeg(pt, currentSegIdx) {
-      const kx = Math.round(pt[0] * 12);
-      const ky = Math.round(pt[1] * 12);
+      const v = lonLatToXYZ(pt[0], pt[1]);
+      const kx = Math.round(v[0] * 140);
+      const ky = Math.round(v[1] * 140);
+      const kz = Math.round(v[2] * 140);
       let best = null;
-      let bestD = 38.0; // km stitch tolerance for Voronoi duals
+      let bestD = 42.0; // km stitch tolerance on S^2 (isotropic at poles & antimeridian)
       for (let dx = -1; dx <= 1; dx++) {
         for (let dy = -1; dy <= 1; dy++) {
-          const arr = buckets.get((kx + dx) + "," + (ky + dy));
-          if (!arr) continue;
-          for (let i = 0; i < arr.length; i++) {
-            const item = arr[i];
-            if (item.segIdx === currentSegIdx || segs[item.segIdx].used) continue;
-            const d = haversineKm(pt[0], pt[1], item.p[0], item.p[1]);
-            if (d < bestD) {
-              bestD = d;
-              best = item;
+          for (let dz = -1; dz <= 1; dz++) {
+            const arr = buckets.get((kx + dx) + "," + (ky + dy) + "," + (kz + dz));
+            if (!arr) continue;
+            for (let i = 0; i < arr.length; i++) {
+              const item = arr[i];
+              if (item.segIdx === currentSegIdx || segs[item.segIdx].used) continue;
+              const d = haversineKm(pt[0], pt[1], item.p[0], item.p[1]);
+              if (d < bestD) {
+                bestD = d;
+                best = item;
+              }
             }
           }
         }
@@ -2609,7 +2616,7 @@ body.drawer-open #map-controls {
     const tKey = targetMrbmIndices.join(",") + "|" + (includeOverseas ? "1" : "0");
     const targetClusters = collectClusters(targetMrbmIndices, includeOverseas);
     if (tKey !== cacheTargetKey || !cacheTargetDist) {
-      cacheTargetDist = computeNodeDistKm(targetClusters, 3200);
+      cacheTargetDist = computeNodeDistKm(targetClusters, 7600);
       cacheTargetKey = tKey;
     }
     const distTarget = cacheTargetDist;
@@ -2624,7 +2631,7 @@ body.drawer-open #map-controls {
       const bKey = blockIndices.join(",") + "|" + (includeOverseas ? "1" : "0");
       blockClusters = collectClusters(blockIndices, includeOverseas);
       if (bKey !== cacheBlockKey || !cacheBlockDist) {
-        cacheBlockDist = computeNodeDistKm(blockClusters, 3200);
+        cacheBlockDist = computeNodeDistKm(blockClusters, 3500);
         cacheBlockKey = bKey;
       }
       distBlock = cacheBlockDist;
@@ -2708,16 +2715,33 @@ body.drawer-open #map-controls {
       }
     }
 
-    // Step 2: Mark Open-Ocean Sink T nodes outside Target MRBM + 220 km margin
+    // Step 2: Mark Open-Ocean Sink T nodes
+    // - Exclude BOTH polar oceans (Arctic lat >= 65 handled in nodeSinkEligible, Southern Ocean lat <= -40)
+    // - Give basin-scale clearance outside Target MRBM so min-cut can jump across regional basins
+    //   to shorter continental chokepoints (e.g. Brazil-W.Africa + Drake Passage + Sri Lanka/Australia-Antarctica)
+    //   instead of being forced to hug an expanding MRBM bubble, while keeping far sides of major oceans anchored.
     let sinkCount = 0;
-    const sinkMargin = mrbmTargetKm + 220;
+    const sinkMargin = Math.max(2400, mrbmTargetKm + 3200);
     for (let u = 0; u < G.nNodes; u++) {
-      if (nodeState[u] === 0 && G.nodeSinkEligible[u] === 1 && distTarget[u] > sinkMargin) {
+      if (
+        nodeState[u] === 0 &&
+        G.nodeSinkEligible[u] === 1 &&
+        G.nodeLat[u] > -40.0 &&
+        distTarget[u] > sinkMargin
+      ) {
         nodeState[u] = 2;
         sinkCount++;
       }
     }
-    // Fallback if huge global coalition + 3000km MRBM covers almost all pelagic points
+    // Fallback if huge global coalition + 3000km MRBM leaves few mid-latitude pelagic sinks
+    if (sinkCount < 25) {
+      for (let u = 0; u < G.nNodes; u++) {
+        if (nodeState[u] === 0 && G.nodeSinkEligible[u] === 1 && distTarget[u] > mrbmTargetKm + 600) {
+          nodeState[u] = 2;
+          sinkCount++;
+        }
+      }
+    }
     if (sinkCount < 25) {
       for (let u = 0; u < G.nNodes; u++) {
         if (nodeState[u] === 0 && G.nodeDistLandKm[u] > 420 && distTarget[u] > mrbmTargetKm + 40) {
