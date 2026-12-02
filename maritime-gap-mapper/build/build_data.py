@@ -90,13 +90,15 @@ ARTIFICIAL_CANAL_BLOCKERS = [
 CHOKE_REGIONS = [
     (-12.0, 30.0, 42.5, 72.0),    # Europe, Med, Black Sea, Baltic, North Sea, GIUK
     (32.0, 10.0, 68.0, 32.0),     # Red Sea, Bab el-Mandeb, Persian Gulf, Hormuz, Gulf of Oman
-    (93.0, -12.0, 152.0, 56.0),   # Malacca, Indonesia, SCS, ECS, Taiwan, Japan, Korea, Okhotsk
+    (75.0, 4.0, 86.0, 14.0),      # India, Sri Lanka, Palk Strait, Gulf of Mannar
+    (93.0, -12.0, 152.0, 56.0),   # Malacca, Indonesia, Philippines, SCS, ECS, Taiwan, Japan, Korea, Okhotsk
     (165.0, 50.0, 180.0, 70.0),   # Bering / Aleutians West
     (-180.0, 50.0, -155.0, 70.0), # Bering / Aleutians East
-    (-86.0, 18.0, -50.0, 62.0),   # Florida, Cuba, US East, Gulf of St Lawrence, Cabot, Belle Isle
-    (-138.0, 46.0, -122.0, 61.0), # BC / SE Alaska / Juan de Fuca
-    (-75.0, 58.0, -10.0, 82.0),   # Davis Strait, Baffin, GIUK, Denmark Strait, Svalbard
-    (-76.0, -57.0, -64.0, -51.0), # Strait of Magellan
+    (-86.0, 18.0, -50.0, 62.0),   # Florida, Cuba, US East, Gulf of St Lawrence, Cabot, Belle Isle, Maritimes
+    (-138.0, 46.0, -122.0, 61.0), # BC / Vancouver Island / Haida Gwaii / SE Alaska
+    (-130.0, 62.0, -55.0, 83.0),  # Canadian Arctic Archipelago, Northwest Passage, Hudson Strait, Davis Strait
+    (-75.0, 58.0, -10.0, 82.0),   # Baffin, GIUK, Denmark Strait, Svalbard
+    (-76.0, -57.0, -54.0, -48.0), # Strait of Magellan, Tierra del Fuego, Falkland Islands
     (170.0, -43.0, 178.0, -39.0), # Cook Strait
 ]
 
@@ -299,6 +301,102 @@ STRAIT_REGISTRY = [
         "basinA": (-74.80, -52.60), "basinB": (-68.10, -52.45),
         "anchorA": (-69.60, -52.50, "CHL"), "anchorB": (-69.55, -52.53, "CHL"),
         "width_km": 3.5, "inject_portal": True,
+    },
+    # Indian Subcontinent (Palk Strait — Bay of Bengal <-> Gulf of Mannar)
+    {
+        "name": "Palk Strait",
+        "basinA": (80.60, 10.15), "basinB": (78.85, 8.45),
+        "anchorA": (79.35, 9.28, "IND"), "anchorB": (79.90, 9.05, "LKA"),
+        "width_km": 30.0, "inject_portal": True,
+    },
+    # Philippines Archipelago
+    {
+        "name": "San Bernardino Strait",
+        "basinA": (123.60, 12.60), "basinB": (124.75, 12.75),
+        "anchorA": (124.12, 12.56, "PHL"), "anchorB": (124.22, 12.48, "PHL"),
+        "width_km": 15.0, "inject_portal": True,
+    },
+    {
+        "name": "Surigao Strait",
+        "basinA": (124.90, 9.85), "basinB": (126.15, 10.25),
+        "anchorA": (125.25, 10.05, "PHL"), "anchorB": (125.45, 9.88, "PHL"),
+        "width_km": 22.0, "inject_portal": True,
+    },
+    {
+        "name": "Basilan Strait",
+        "basinA": (121.65, 6.85), "basinB": (122.45, 6.70),
+        "anchorA": (122.08, 6.90, "PHL"), "anchorB": (122.05, 6.72, "PHL"),
+        "width_km": 16.0, "inject_portal": True,
+    },
+    {
+        "name": "Balabac Strait",
+        "basinA": (116.50, 7.65), "basinB": (117.75, 7.65),
+        "anchorA": (117.05, 7.85, "PHL"), "anchorB": (117.05, 7.05, "MYS"),
+        "width_km": 50.0, "inject_portal": True,
+    },
+    # Aleutian Islands Passes
+    {
+        "name": "Unimak Pass",
+        "basinA": (-165.45, 54.65), "basinB": (-164.85, 53.95),
+        "anchorA": (-165.15, 54.40, "USA"), "anchorB": (-165.40, 54.25, "USA"),
+        "width_km": 18.5, "inject_portal": True,
+    },
+    # Canadian Maritimes & BC Inside Passage
+    {
+        "name": "Northumberland Strait",
+        "basinA": (-64.55, 46.85), "basinB": (-62.10, 45.85),
+        "anchorA": (-63.78, 46.22, "CAN"), "anchorB": (-63.75, 46.12, "CAN"),
+        "width_km": 13.0, "inject_portal": True,
+    },
+    {
+        "name": "Strait of Canso",
+        "basinA": (-61.55, 45.78), "basinB": (-61.15, 45.45),
+        "anchorA": (-61.39, 45.63, "CAN"), "anchorB": (-61.37, 45.64, "CAN"),
+        "width_km": 1.5, "inject_portal": True,
+    },
+    {
+        "name": "Strait of Juan de Fuca",
+        "basinA": (-124.85, 48.45), "basinB": (-123.35, 48.95),
+        "anchorA": (-124.30, 48.55, "CAN"), "anchorB": (-124.35, 48.35, "USA"),
+        "width_km": 19.0, "inject_portal": True,
+    },
+    {
+        "name": "Johnstone Strait",
+        "basinA": (-124.85, 49.85), "basinB": (-127.80, 51.05),
+        "anchorA": (-126.20, 50.48, "CAN"), "anchorB": (-126.18, 50.52, "CAN"),
+        "width_km": 4.0, "inject_portal": True,
+    },
+    # Canadian Arctic Archipelago (Northwest Passage)
+    {
+        "name": "Barrow Strait",
+        "basinA": (-91.50, 74.35), "basinB": (-99.50, 74.30),
+        "anchorA": (-95.00, 74.70, "CAN"), "anchorB": (-95.00, 74.10, "CAN"),
+        "width_km": 55.0, "inject_portal": True,
+    },
+    {
+        "name": "Prince of Wales Strait",
+        "basinA": (-115.50, 73.60), "basinB": (-120.50, 71.20),
+        "anchorA": (-118.20, 72.70, "CAN"), "anchorB": (-117.80, 72.60, "CAN"),
+        "width_km": 16.0, "inject_portal": True,
+    },
+    {
+        "name": "Dolphin & Union Strait",
+        "basinA": (-117.80, 69.65), "basinB": (-112.50, 68.35),
+        "anchorA": (-115.00, 69.05, "CAN"), "anchorB": (-115.10, 68.78, "CAN"),
+        "width_km": 32.0, "inject_portal": True,
+    },
+    {
+        "name": "Fury and Hecla Strait",
+        "basinA": (-80.80, 69.55), "basinB": (-86.20, 70.10),
+        "anchorA": (-83.50, 69.92, "CAN"), "anchorB": (-83.50, 69.88, "CAN"),
+        "width_km": 2.0, "inject_portal": True,
+    },
+    # Timor / Indonesia
+    {
+        "name": "Ombai Strait",
+        "basinA": (124.60, -8.75), "basinB": (126.10, -8.25),
+        "anchorA": (125.10, -8.30, "IDN"), "anchorB": (125.25, -8.55, "TLS"),
+        "width_km": 27.0, "inject_portal": True,
     },
 ]
 
@@ -854,11 +952,48 @@ def main():
     print("[5/7] Injecting & verifying explicit narrow natural strait portals...")
     ocean_kdtree = cKDTree(ocean_xyz)
     existing_edge_map = {}
+    pre_adj = defaultdict(list)
     for idx, e in enumerate(raw_edges):
         key = (e["u"], e["v"]) if e["u"] < e["v"] else (e["v"], e["u"])
         existing_edge_map[key] = idx
+        pre_adj[e["u"]].append((e["v"], idx))
+        pre_adj[e["v"]].append((e["u"], idx))
+
+    import heapq
+    def short_natural_path(src_u, dst_v, max_dist_km):
+        if src_u == dst_v:
+            return []
+        dist_map = {src_u: 0.0}
+        parent = {src_u: (None, -1)}
+        pq = [(0.0, src_u)]
+        while pq:
+            d, cur = heapq.heappop(pq)
+            if d > dist_map.get(cur, 1e18):
+                continue
+            if d > max_dist_km:
+                return None
+            if cur == dst_v:
+                path_edges = []
+                p = cur
+                while parent[p][0] is not None:
+                    path_edges.append(parent[p][1])
+                    p = parent[p][0]
+                return path_edges
+            for nb, eidx in pre_adj[cur]:
+                step_km = haversine_km(
+                    float(ocean_lons[cur]), float(ocean_lats[cur]),
+                    float(ocean_lons[nb]), float(ocean_lats[nb]),
+                )
+                nd = d + step_km
+                if nd <= max_dist_km and nd < dist_map.get(nb, 1e18):
+                    dist_map[nb] = nd
+                    parent[nb] = (cur, eidx)
+                    heapq.heappush(pq, (nd, nb))
+        return None
 
     strait_meta = []
+    injected_count = 0
+    natural_count = 0
     for sid, st in enumerate(STRAIT_REGISTRY):
         w_km = st["width_km"]
         w_nm = round(w_km / KM_PER_NM, 2)
@@ -892,6 +1027,14 @@ def main():
             if u == v:
                 _, idxs = ocean_kdtree.query(xyzB, k=2)
                 v = int(idxs[1])
+            direct_km = haversine_km(st["basinA"][0], st["basinA"][1], st["basinB"][0], st["basinB"][1])
+            nat_path = short_natural_path(u, v, max_dist_km=max(120.0, direct_km * 2.3))
+            if nat_path is not None and len(nat_path) > 0:
+                # Already naturally navigable in Voronoi mesh: tag narrowest path edge instead of creating a parallel duplicate!
+                natural_count += 1
+                narrowest_eidx = min(nat_path, key=lambda ei: raw_edges[ei]["len_nm"])
+                raw_edges[narrowest_eidx]["flags"] |= (1 if hardened else 0) | (2 if narrow_neutral else 0)
+                continue
             key = (u, v) if u < v else (v, u)
             flags = (1 if hardened else 0) | (2 if narrow_neutral else 0) | 4
             cA = iso_to_idx.get(ancA[2], -1)
@@ -905,11 +1048,15 @@ def main():
                 "strait_id": sid,
                 "flags": flags,
             }
+            injected_count += 1
             if key in existing_edge_map:
                 raw_edges[existing_edge_map[key]] = edge_obj
             else:
                 existing_edge_map[key] = len(raw_edges)
                 raw_edges.append(edge_obj)
+                pre_adj[u].append((v, existing_edge_map[key]))
+                pre_adj[v].append((u, existing_edge_map[key]))
+    print(f"    Strait portals: {injected_count} injected (pinched), {natural_count} already naturally open (zero duplicates)")
 
     # Tag naturally connected ocean edges near wide straits with narrow_neutral flag if needed
     # and check connected components so we keep ONLY the main global ocean component!

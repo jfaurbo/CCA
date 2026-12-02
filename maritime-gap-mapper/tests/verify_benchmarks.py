@@ -162,6 +162,30 @@ def main():
         zaf_isos = {g["anchor_a"]["iso3"] for g in r_aus_zaf_sd["gaps"]} | {g["anchor_b"]["iso3"] for g in r_aus_zaf_sd["gaps"]}
         assert "BRA" in zaf_isos and "ATA" in zaf_isos and "LKA" in zaf_isos, f"Expected BRA/ATA/LKA intercontinental anchors, got: {zaf_isos}"
 
+        # 7c. Archipelagic Waterways & Homotopy Regression Suite (Palk Strait, Falklands War, Canada Coastline Clearance)
+        r_bgd_sd = run_case(
+            "7c-1. Bangladesh (1,500 km) vs Indonesia (1,500 km Surface Denial) — Palk Strait Preservation",
+            {"targets": ["BGD"], "blockaders": ["IDN"], "mrbmTargetKm": 1500, "mrbmBlockaderKm": 1500, "containmentDomain": "surface_denial"},
+        )
+        palk_gaps = [g for g in r_bgd_sd["gaps"] if "Palk" in g["label"]]
+        assert len(palk_gaps) == 1, f"Expected exactly 1 Palk Strait gap, got: {r_bgd_sd['gaps']}"
+
+        r_arg_only = run_case(
+            "7c-2. Argentina (0 km) vs UK",
+            {"targets": ["ARG"], "blockaders": ["GBR"], "mrbmTargetKm": 0, "mrbmBlockaderKm": 1500, "containmentDomain": "surface_denial"},
+        )
+        r_arg_flk = run_case(
+            "7c-3. Argentina + Falklands (0 km) vs UK — Homotopy Wrap",
+            {"targets": ["ARG", "FLK"], "blockaders": ["GBR"], "mrbmTargetKm": 0, "mrbmBlockaderKm": 1500, "containmentDomain": "surface_denial"},
+        )
+        assert r_arg_flk["totals_nm"]["naval_total_nm"] > r_arg_only["totals_nm"]["naval_total_nm"] + 80, \
+            f"Expected ARG+FLK wrap around Falklands to exceed ARG-only: {r_arg_flk['totals_nm']} vs {r_arg_only['totals_nm']}"
+
+        bering_gaps = [g for g in r_us_can_all["gaps"] if "Bering" in g["label"]]
+        assert len(bering_gaps) == 1, f"Expected exactly 1 Bering Strait gap (no duplicate), got: {bering_gaps}"
+        assert r_us_can_all["totals_nm"]["naval_open_ocean_cordon_nm"] > 1500, \
+            f"Canada Atlantic cordon should wrap outside Nova Scotia & Newfoundland (>1500 nm), got: {r_us_can_all['totals_nm']}"
+
         # 8. UX Audit: 3D Globe + Dark Mode + Drawer Collapse/Expand + Export JSON Schema
         run_case("8a. NATO vs Russia (3D Globe + Tactical Dark)", {"targets": ["RUS"], "blockaders": ["USA", "CAN", "GBR", "FRA", "NOR", "GRL", "ISL", "DNK", "TUR"], "mrbmTargetKm": 1500})
         page.evaluate("() => { window.__MGM_API__.setProjection('3d'); window.__MGM_API__.setTheme('dark'); }")

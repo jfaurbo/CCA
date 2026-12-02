@@ -183,6 +183,26 @@
       adjEdge[pv] = e;
     }
 
+    // Build 2-degree spatial grid of ocean nodes for O(1) nearest-Voronoi-cell lookup during topology-safe line tightening
+    const GRID_W = 180;
+    const GRID_H = 90;
+    const gCounts = new Int32Array(GRID_W * GRID_H);
+    const cellOf = new Int32Array(nNodes);
+    for (let i = 0; i < nNodes; i++) {
+      const gx = Math.max(0, Math.min(GRID_W - 1, Math.floor((nodeLon[i] + 180) * 0.5)));
+      const gy = Math.max(0, Math.min(GRID_H - 1, Math.floor((90 - nodeLat[i]) * 0.5)));
+      const cid = gy * GRID_W + gx;
+      cellOf[i] = cid;
+      gCounts[cid]++;
+    }
+    const gridHead = new Int32Array(GRID_W * GRID_H + 1);
+    for (let c = 0; c < GRID_W * GRID_H; c++) gridHead[c + 1] = gridHead[c] + gCounts[c];
+    const gridNodes = new Int32Array(nNodes);
+    const gCur = gridHead.slice();
+    for (let i = 0; i < nNodes; i++) {
+      gridNodes[gCur[cellOf[i]]++] = i;
+    }
+
     G = {
       nNodes, nEdges, bmW, bmH,
       nodeLon, nodeLat, nodeX, nodeY, nodeZ,
@@ -192,7 +212,40 @@
       edgeAnc1, edgeAnc2, edgeStraitId, edgeFlags,
       landBitmask,
       adjHead, adjNbr, adjEdge,
+      GRID_W, GRID_H, gridHead, gridNodes,
     };
+  }
+
+  function nearestOceanNode(lon, lat) {
+    let lo = lon;
+    while (lo < -180) lo += 360;
+    while (lo >= 180) lo -= 360;
+    const v = lonLatToXYZ(lo, lat);
+    const vx = v[0], vy = v[1], vz = v[2];
+    const gx0 = Math.max(0, Math.min(G.GRID_W - 1, Math.floor((lo + 180) * 0.5)));
+    const gy0 = Math.max(0, Math.min(G.GRID_H - 1, Math.floor((90 - lat) * 0.5)));
+    const dxSpan = Math.abs(lat) > 65 ? 3 : 1;
+    let bestNode = -1;
+    let bestDot = -2.0;
+    const nX = G.nodeX, nY = G.nodeY, nZ = G.nodeZ;
+    for (let dy = -1; dy <= 1; dy++) {
+      const gy = gy0 + dy;
+      if (gy < 0 || gy >= G.GRID_H) continue;
+      for (let dx = -dxSpan; dx <= dxSpan; dx++) {
+        const gx = (gx0 + dx + G.GRID_W) % G.GRID_W;
+        const cid = gy * G.GRID_W + gx;
+        const h0 = G.gridHead[cid], h1 = G.gridHead[cid + 1];
+        for (let p = h0; p < h1; p++) {
+          const u = G.gridNodes[p];
+          const d = vx * nX[u] + vy * nY[u] + vz * nZ[u];
+          if (d > bestDot) {
+            bestDot = d;
+            bestNode = u;
+          }
+        }
+      }
+    }
+    return bestNode;
   }
 
   function isLandPoint(lon, lat) {
@@ -497,7 +550,7 @@
     return xtd;
   }
 
-  function rdpSpherical(pts, tolKm) {
+  function rdpSphericalSafe(pts, tolKm, mrbmTargetKm, targetClusters, isStrictInteriorS) {
     if (pts.length <= 2) return pts;
     let maxD = -1;
     let idx = 0;
@@ -506,37 +559,49 @@
       const d = pointToSegmentDistKm(pts[i], first, last);
       if (d > maxD) { maxD = d; idx = i; }
     }
-    if (maxD > tolKm) {
-      const left = rdpSpherical(pts.slice(0, idx + 1), tolKm);
-      const right = rdpSpherical(pts.slice(idx), tolKm);
+    const canCollapse =
+      maxD <= tolKm &&
+      geodesicArcClear(first, last, mrbmTargetKm, targetClusters, isStrictInteriorS, true);
+    if (!canCollapse) {
+      const left = rdpSphericalSafe(pts.slice(0, idx + 1), tolKm, mrbmTargetKm, targetClusters, isStrictInteriorS);
+      const right = rdpSphericalSafe(pts.slice(idx), tolKm, mrbmTargetKm, targetClusters, isStrictInteriorS);
       return left.slice(0, -1).concat(right);
     }
     return [first, last];
   }
 
-  function geodesicArcClear(pA, pB, mrbmTargetKm, targetClusters, strictLand) {
+  function geodesicArcClear(pA, pB, mrbmTargetKm, targetClusters, isStrictInteriorS, strictLand) {
     const distKm = haversineKm(pA[0], pA[1], pB[0], pB[1]);
-    if (distKm < 15) return true;
-    const steps = Math.max(4, Math.min(80, Math.ceil(distKm / 22)));
+    if (distKm < 12) return true;
+    // Fine 8 km sampling (no premature 80-step cap) so narrow islands/peninsulas can never be stepped over
+    const steps = Math.max(4, Math.min(480, Math.ceil(distKm / 8)));
     for (let s = 1; s < steps; s++) {
       const t = s / steps;
       const dFromEnd = Math.min(t, 1 - t) * distKm;
       const pt = slerpLonLat(pA[0], pA[1], pB[0], pB[1], t);
-      if (strictLand && dFromEnd > 24 && isLandPoint(pt[0], pt[1])) {
+      if (strictLand && dFromEnd > 11 && isLandPoint(pt[0], pt[1])) {
         return false;
       }
-      if (mrbmTargetKm > 0 && dFromEnd > 20) {
+      // Homotopy check: never allow a shortcut to slice through strict interior Target-contained waters
+      // (prevents jumping over Target islands like the Falklands or slicing across Gulf of St. Lawrence / Hecate Strait)
+      if (isStrictInteriorS && dFromEnd > 18) {
+        const uNear = nearestOceanNode(pt[0], pt[1]);
+        if (uNear >= 0 && isStrictInteriorS[uNear] === 1) {
+          return false;
+        }
+      }
+      if (mrbmTargetKm > 0 && dFromEnd > 16) {
         const dt = pointDistToClustersKm(pt[0], pt[1], targetClusters);
-        if (dt < mrbmTargetKm - 32) return false;
+        if (dt < mrbmTargetKm - 24) return false;
       }
     }
     return true;
   }
 
-  function tightenChain(rawPts, isLoop, mrbmTargetKm, targetClusters) {
+  function tightenChain(rawPts, isLoop, mrbmTargetKm, targetClusters, isStrictInteriorS) {
     if (rawPts.length <= 2) return rawPts;
 
-    // 1. Greedy spherical string-pulling (visibility shortcut)
+    // 1. Homotopy-preserving greedy spherical string-pulling
     let pts = rawPts;
     if (!isLoop) {
       const pulled = [pts[0]];
@@ -544,9 +609,8 @@
       const n = pts.length;
       while (i < n - 1) {
         let bestJ = i + 1;
-        // Scan backward from end for longest clean great-circle shortcut
         for (let j = n - 1; j > i + 1; j--) {
-          if (geodesicArcClear(pts[i], pts[j], mrbmTargetKm, targetClusters, true)) {
+          if (geodesicArcClear(pts[i], pts[j], mrbmTargetKm, targetClusters, isStrictInteriorS, true)) {
             bestJ = j;
             break;
           }
@@ -557,11 +621,10 @@
       pts = pulled;
     }
 
-    // 2. If still a curved standoff arc (multiple interior vertices), smooth out Voronoi hex zigzags
+    // 2. Topology-safe smoothing for curved standoff / coastal-wrapping cordons
     if (pts.length >= 4) {
-      // Resample coarsely first so smoothing operates uniformly
       let cur = pts;
-      for (let pass = 0; pass < 4; pass++) {
+      for (let pass = 0; pass < 3; pass++) {
         const next = [];
         const len = cur.length;
         if (!isLoop) next.push(cur[0]);
@@ -572,22 +635,32 @@
           const m1 = slerpLonLat(prevP[0], prevP[1], currP[0], currP[1], 0.5);
           const m2 = slerpLonLat(currP[0], currP[1], nextP[0], nextP[1], 0.5);
           const sm = slerpLonLat(m1[0], m1[1], m2[0], m2[1], 0.5);
-          // Keep point outside land and MRBM envelope
+          // Validate BOTH adjacent arcs (prev->sm and sm->next) so smoothing can NEVER pull a segment onto land or across islands
           let valid = !isLandPoint(sm[0], sm[1]);
+          if (valid && isStrictInteriorS) {
+            const uSm = nearestOceanNode(sm[0], sm[1]);
+            if (uSm >= 0 && isStrictInteriorS[uSm] === 1) valid = false;
+          }
           if (valid && mrbmTargetKm > 0) {
-            if (pointDistToClustersKm(sm[0], sm[1], targetClusters) < mrbmTargetKm - 40) {
+            if (pointDistToClustersKm(sm[0], sm[1], targetClusters) < mrbmTargetKm - 28) {
               valid = false;
             }
+          }
+          if (valid) {
+            valid =
+              geodesicArcClear(prevP, sm, mrbmTargetKm, targetClusters, isStrictInteriorS, true) &&
+              geodesicArcClear(sm, nextP, mrbmTargetKm, targetClusters, isStrictInteriorS, true);
           }
           next.push(valid ? sm : currP);
         }
         if (!isLoop) next.push(cur[len - 1]);
         cur = next;
       }
-      pts = isLoop ? cur : rdpSpherical(cur, 8.0);
+      pts = isLoop
+        ? cur
+        : rdpSphericalSafe(cur, 8.0, mrbmTargetKm, targetClusters, isStrictInteriorS);
     }
 
-    // Round coordinates cleanly to 2 decimal places
     return pts.map((p) => [Number(p[0].toFixed(2)), Number(p[1].toFixed(2))]);
   }
 
@@ -1024,18 +1097,31 @@
     const navalCutEdges = [];
     const deniedCutEdges = [];
     const deniedNodeTouch = new Uint8Array(G.nNodes);
+    const isCutNode = new Uint8Array(G.nNodes);
 
     for (let e = 0; e < nE; e++) {
-      const su = inS[nodeToV[G.edgeU[e]]];
-      const sv = inS[nodeToV[G.edgeV[e]]];
+      const u = G.edgeU[e], v = G.edgeV[e];
+      const su = inS[nodeToV[u]];
+      const sv = inS[nodeToV[v]];
       if (su === sv) continue;
+      isCutNode[u] = 1;
+      isCutNode[v] = 1;
       const mode = edgeMode[e];
       if (mode === 1) {
         navalCutEdges.push(e);
       } else if (mode === 2 || mode === 3) {
         deniedCutEdges.push(e);
-        deniedNodeTouch[G.edgeU[e]] = 1;
-        deniedNodeTouch[G.edgeV[e]] = 1;
+        deniedNodeTouch[u] = 1;
+        deniedNodeTouch[v] = 1;
+      }
+    }
+
+    // Strict interior Target-side ocean nodes (in S* and not touching any cut edge)
+    // Used by homotopy-preserving line tightening so barriers can never jump across Target islands or slice through Target gulfs
+    const isStrictInteriorS = new Uint8Array(G.nNodes);
+    for (let u = 0; u < G.nNodes; u++) {
+      if (inS[nodeToV[u]] === 1 && !isCutNode[u]) {
+        isStrictInteriorS[u] = 1;
       }
     }
 
@@ -1047,7 +1133,7 @@
       for (const ch of deniedChains) {
         const tight = ch.explicitLenNm > 0
           ? ch.pts
-          : tightenChain(ch.pts, ch.isLoop, 0, []);
+          : tightenChain(ch.pts, ch.isLoop, 0, [], null);
         const lenNm = ch.explicitLenNm > 0 ? ch.explicitLenNm : polylineLengthNm(tight, ch.isLoop);
         if (lenNm >= 0.5) {
           landDeniedNm += lenNm;
@@ -1150,7 +1236,7 @@
           if (anchorB.snapped) pts[pts.length - 1] = anchorB.coords;
         }
 
-        pts = tightenChain(pts, ch.isLoop, mrbmTargetKm, targetClusters);
+        pts = tightenChain(pts, ch.isLoop, mrbmTargetKm, targetClusters, isStrictInteriorS);
         if (ch.isLoop && pts.length > 2) {
           pts.push(pts[0]);
         }

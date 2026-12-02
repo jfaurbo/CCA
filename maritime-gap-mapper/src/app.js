@@ -991,6 +991,15 @@
         if (open) $("inspector-toggle-fab").click();
         else $("drawer-close-btn").click();
       },
+      setView: (lon, lat, zoom = 2.4) => {
+        if (renderer.mode === "3d") {
+          renderer.view3d.rotate = [-lon, -lat, 0];
+          renderer.view3d.zoom = zoom;
+          renderer.render();
+        } else {
+          renderer.flyToLonLat(lon, lat, zoom);
+        }
+      },
       isReady: true,
     };
   }
