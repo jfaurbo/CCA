@@ -285,6 +285,10 @@ $$\mathbb{E}[N_{\text{shots}}] = \frac{1}{P_{\text{eff,effective}}}, \qquad N_{9
 | `ASM-028` | Active | Core sizing invariant: maximize deployment spacing/range while effective | `assumptions.py`, `tracking_model.py` |
 | `ASM-029` | Active | Affordable-mass best-mode active/passive sensing without covert attrition penalty | `_effective_bubble_km()` |
 | `ASM-030` | Active | Underwater acoustic comms (`R_comms`) & post-exit heading $\psi \in [-\Delta\psi, +\Delta\psi]$ | `tracking_model.py`, `effector_model.py` |
+| `ASM-031` | Active | Pre-contact search bubbles, 2D angle-agnostic overlap $\|\Delta\mathbf{p}\| \le R_{\text{track,eff}}$, & $t_{\text{acquire}}$ | `solve_circle_entry_exit_s()`, `evaluate_tracking()` |
+| `ASM-032` | Active | Strict leading / head-on geometry (zero tail-chase), 2-unit pincer, & $D_{\text{sep,max}} = R_{\text{torp}}(1 + v_{\text{evade}}/v_{\text{weapon}})$ | `evaluate_tracking()`, `_compute_delivered_geometry()` |
+| `ASM-033` | Active | C2 interrogation buffer $t_{\text{engage\_auth}} = t_{\text{handoff}} + t_{\text{interrogate}}$ (default $10\text{ min}$) | `evaluate_tracking()`, `evaluate_effector()` |
+| `ASM-034` | Active | Agnostic tracker classes, 6-preset two-stage weapon delivery ($30\text{ kt}$ Surface default), & torpedo/DC localization equivalence | `TRACKER_ARCHETYPES`, `DELIVERY_PRESETS`, `EFFECTOR_ARCHETYPES` |
 
 ---
 

@@ -24,6 +24,7 @@ class ParamRange:
     unit: str
     assumption_id: str
     description: str
+    tooltip: str = ""
     distribution: str = "triangular"  # Metadata hint for future stages only
 
     def clamp(self, raw_value: float) -> float:
@@ -32,4 +33,7 @@ class ParamRange:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize parameter specification for UI and API schema consumers."""
-        return asdict(self)
+        d = asdict(self)
+        if not d["tooltip"]:
+            d["tooltip"] = d["description"]
+        return d

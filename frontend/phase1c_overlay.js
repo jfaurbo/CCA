@@ -1,9 +1,9 @@
 /**
- * Phase 1c Deterministic Effectors, Derived Engagement Depth Band, & Loitering Munition Field Overlay.
+ * Phase 1c.2 Two-Stage Delivered Effectors (Torpedo, Depth Charge), C2 Interrogation Datum,
+ * & Fixed Loitering Munition Field Overlay.
  *
- * Plugs cleanly into BarrierCanvasRenderer's "phase1c_effector_overlay" layer hook.
- * All engagement band bounds, trajectories, P_eff, and even peer re-spacing coordinates
- * are computed strictly by the Python backend (backend/effector_model.py).
+ * All trajectories, splashdown coordinates, head-on torpedo water runs, and ring-overlap
+ * triggers are computed strictly by the Python backend (backend/effector_model.py).
  */
 
 (function (global) {
@@ -17,7 +17,7 @@
     for (let i = 0; i < wps.length - 1; i++) {
       const w0 = wps[i];
       const w1 = wps[i + 1];
-      if (tS <= w1.t_s) {
+      if (tS < w1.t_s) {
         const span = Math.max(1e-6, w1.t_s - w0.t_s);
         const frac = Math.max(0, Math.min(1, (tS - w0.t_s) / span));
         const cur = {
@@ -42,12 +42,13 @@
     if (!result || !result.effector) return;
 
     const eff = result.effector;
+    const tr = result.tracking;
     const tl = result.timeline;
     const tS = subState ? subState.t_s : tl.t_start_s;
 
-    // 1. Derived Engagement Depth Band anchored at y_handoff [ASM-024]
+    // 1. Derived Engagement Depth Band anchored at C2 Engagement Authorization (t_engage_auth_s) [ASM-024, ASM-033]
     if (eff.engagement_band && eff.engagement_band.active) {
-      _renderEngagementBand(ctx, renderer, result, eff);
+      _renderEngagementBand(ctx, renderer, result, eff, tS);
     }
 
     // 1b. Underwater acoustic comms links between loitering field tiers [ASM-030]
@@ -70,10 +71,45 @@
       ctx.restore();
     }
 
-    // 2. Effector vehicles (Delivery origin + weapon OR tapered loitering munition field + re-spacing peers)
+    // 1c. Water Splashdown Marker for Two-Stage Delivered Effectors [ASM-034]
+    if (
+      eff.mode === "delivered_effector" &&
+      eff.outcome.engaged &&
+      tS >= eff.engagement_band.t_weapon_entry_s
+    ) {
+      const pSplash = renderer.worldToScreen(eff.splash_x_km, eff.splash_y_km);
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.72)";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(pSplash.x, pSplash.y, 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Effector vehicles (Station + Delivery Carrier + In-Water Weapon OR Loitering Field)
     _renderEffectorVehicles(ctx, renderer, result, eff, tS);
 
-    // 3. Deterministic Neutralization Marker anchored on actual turned/evasive trajectory [ASM-022, ASM-023]
+    // 2b. Engagement Authorization Marker after C2 Interrogation Buffer [ASM-033]
+    if (tr && tr.handoff_pass && tS >= eff.t_engage_auth_s && eff.engagement_band) {
+      const pAuth = renderer.worldToScreen(eff.engagement_band.x_start_km, eff.engagement_band.y_start_km);
+      renderer._drawDiamond(ctx, pAuth.x, pAuth.y, 4.5, "#38bdf8", "#082f49");
+      renderer.drawPillOffset(
+        ctx,
+        pAuth.x,
+        pAuth.y,
+        "right",
+        14,
+        `⚡ ENGAGE AUTH (+${Math.round(eff.t_interrogate_s / 60)}m C2)`,
+        "rgba(12, 74, 110, 0.90)",
+        "#bae6fd",
+        "rgba(56, 189, 248, 0.68)",
+        false
+      );
+    }
+
+    // 3. Deterministic Neutralization Marker anchored on actual trajectory [ASM-022, ASM-023]
     if (eff.outcome.engaged && tS >= eff.engagement_band.t_neutralized_s) {
       const nx = eff.engagement_band.x_end_km !== undefined ? eff.engagement_band.x_end_km : tl.x_track_km;
       const pNeut = renderer.worldToScreen(nx, eff.engagement_band.y_end_km);
@@ -107,14 +143,14 @@
     }
   }
 
-  function _renderEngagementBand(ctx, renderer, result, eff) {
+  function _renderEngagementBand(ctx, renderer, result, eff, tS) {
     const band = eff.engagement_band;
     const yStartPx = renderer.worldToScreen(0, band.y_start_km).y;
     const yEndPx = renderer.worldToScreen(0, band.y_end_km).y;
     const hPx = Math.max(2, yEndPx - yStartPx);
 
     ctx.save();
-    ctx.fillStyle = "rgba(251, 146, 60, 0.085)";
+    ctx.fillStyle = tS >= band.t_start_s ? "rgba(251, 146, 60, 0.10)" : "rgba(251, 146, 60, 0.055)";
     ctx.fillRect(0, yStartPx, renderer.cssWidth, hPx);
 
     ctx.setLineDash([6, 4]);
@@ -128,9 +164,8 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Right-aligned band annotation
     const labelY = yStartPx + hPx / 2;
-    const vEv = result.v_evade_knots ? ` · vs ${Math.round(result.v_evade_knots)} kt evade` : "";
+    const vEv = result.v_evade_knots ? ` · vs ${Math.round(result.v_evade_knots)} kt sprint` : "";
     renderer.drawPillOffset(
       ctx,
       renderer.cssWidth - 10,
@@ -161,25 +196,28 @@
       const isEngaged = sample.state === "ENGAGED";
       const isTransiting = sample.state === "TRANSITING";
 
-      // 1. Accumulated transparent travel path (shows weapon flight, loiter convergence, and peer re-spacing!)
+      // 1. Accumulated transparent travel path
       if (sample.trail.length >= 2) {
         const moved =
           Math.hypot(
             sample.trail[sample.trail.length - 1].x_km - sample.trail[0].x_km,
             sample.trail[sample.trail.length - 1].y_km - sample.trail[0].y_km
-          ) > 0.1;
+          ) > 0.08;
 
         if (moved) {
           ctx.save();
           ctx.lineCap = "round";
-          ctx.lineWidth = veh.kind === "loitering_peer" ? 2.2 : 3.0;
+          ctx.lineWidth = veh.kind === "loitering_peer" ? 2.0 : 2.8;
           if (isExpended) {
             ctx.strokeStyle = "rgba(148, 163, 184, 0.24)";
+          } else if (veh.kind === "delivery_carrier") {
+            ctx.setLineDash([5, 3]);
+            ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
           } else if (isRecovering) {
             ctx.setLineDash([4, 3]);
             ctx.strokeStyle = "rgba(56, 189, 248, 0.58)";
           } else {
-            ctx.strokeStyle = "rgba(251, 146, 60, 0.55)";
+            ctx.strokeStyle = "rgba(251, 146, 60, 0.68)";
           }
           ctx.beginPath();
           for (let i = 0; i < sample.trail.length; i++) {
@@ -193,23 +231,22 @@
         }
       }
 
-      // 2. Delivery origin marker + launch standoff ring
+      // 2. Delivery Station Origin + Carrier Reach Envelope
       if (veh.kind === "delivery_origin") {
-        const rLaunchPx = eff.r_launch_km * renderer.scale;
-        if (rLaunchPx > 6) {
+        const rReachPx = (veh.r_bubble_km || eff.r_delivery_km) * renderer.scale;
+        if (rReachPx > 6) {
           ctx.save();
           ctx.setLineDash([4, 6]);
           ctx.strokeStyle = isRecovering
-            ? "rgba(251, 191, 36, 0.45)"
-            : "rgba(251, 146, 60, 0.26)";
-          ctx.lineWidth = 1.1;
+            ? "rgba(251, 191, 36, 0.38)"
+            : "rgba(251, 146, 60, 0.22)";
+          ctx.lineWidth = 1.0;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, rLaunchPx, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, rReachPx, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
 
-        // Square launcher origin icon
         ctx.fillStyle = isRecovering ? "#fbbf24" : "#fb923c";
         ctx.strokeStyle = "#061221";
         ctx.lineWidth = 1.4;
@@ -222,9 +259,11 @@
           ctx,
           p.x,
           p.y,
-          "left",
+          p.x >= renderer.cssWidth * 0.5 ? "right" : "left",
           18,
-          isRecovering ? "ORIGIN · RECOVERING" : `ORIGIN (${eff.delivery_offset_km.toFixed(0)} km)`,
+          isRecovering
+            ? `${veh.label} · RELOADING`
+            : `${veh.label} (${eff.v_delivery_knots.toFixed(0)} kt)`,
           isRecovering ? "rgba(69, 26, 3, 0.9)" : "rgba(15, 23, 42, 0.88)",
           isRecovering ? "#fde68a" : "#fdba74",
           isRecovering ? "#fbbf24" : "rgba(251, 146, 60, 0.65)",
@@ -235,8 +274,8 @@
           type: "effector",
           effectorId: eff.effector_id,
           id: veh.id,
-          label: `${eff.effector_name} — Delivery Origin`,
-          sublabel: `Offset ${eff.delivery_offset_km.toFixed(0)} km · Envelope ${eff.max_envelope_km.toFixed(1)} km`,
+          label: `${eff.effector_name} — ${eff.delivery_label} Station`,
+          sublabel: `Delivery ${eff.v_delivery_knots.toFixed(0)} kt · Reach ${eff.r_delivery_km.toFixed(0)} km`,
           x: p.x,
           y: p.y,
           r: 16,
@@ -245,7 +284,36 @@
         continue;
       }
 
-      // 3. Delivered weapon projectile / torpedo
+      // 2b. Animated Delivery Carrier flying/steaming ahead of submarine to drop munition [ASM-034]
+      if (veh.kind === "delivery_carrier") {
+        if (sample.state === "READY" || isExpended) continue;
+
+        ctx.fillStyle = isRecovering ? "#94a3b8" : "#38bdf8";
+        ctx.strokeStyle = "#061221";
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        if (!isRecovering) {
+          renderer.drawPillOffset(
+            ctx,
+            p.x,
+            p.y,
+            "right",
+            16,
+            `DELIVERING (${eff.v_delivery_knots.toFixed(0)} kt)`,
+            "rgba(12, 74, 110, 0.92)",
+            "#bae6fd",
+            "#38bdf8",
+            true
+          );
+        }
+        continue;
+      }
+
+      // 3. In-Water Munition (Head-On Torpedo or Direct-Drop Depth Charge)
       if (veh.kind === "weapon_effector") {
         if (sample.state === "READY" || isExpended) continue;
 
@@ -253,36 +321,40 @@
           const rPx = veh.r_bubble_km * renderer.scale;
           ctx.beginPath();
           ctx.arc(p.x, p.y, rPx, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(251, 146, 60, 0.14)";
+          ctx.fillStyle = isEngaged ? "rgba(244, 63, 94, 0.18)" : "rgba(251, 146, 60, 0.09)";
           ctx.fill();
-          ctx.strokeStyle = "rgba(251, 146, 60, 0.85)";
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = isEngaged ? "rgba(251, 113, 133, 0.92)" : "rgba(251, 146, 60, 0.75)";
+          ctx.lineWidth = isEngaged ? 1.8 : 1.3;
           ctx.stroke();
         }
 
-        // Sharp effector dart
-        ctx.fillStyle = "#fb923c";
+        // Orient dart nose-up (Northward, closing head-on into oncoming submarine!)
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.fillStyle = isEngaged ? "#fb7185" : "#fb923c";
         ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(p.x + 8, p.y);
-        ctx.lineTo(p.x - 5, p.y - 4.5);
-        ctx.lineTo(p.x - 3, p.y);
-        ctx.lineTo(p.x - 5, p.y + 4.5);
+        ctx.moveTo(0, -8);
+        ctx.lineTo(4.5, 5);
+        ctx.lineTo(0, 2.5);
+        ctx.lineTo(-4.5, 5);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
+        ctx.restore();
 
+        const speedTag = eff.homing ? ` ${eff.v_weapon_knots.toFixed(0)} kt` : "";
         renderer.drawPillOffset(
           ctx,
           p.x,
           p.y,
           "left",
           18,
-          `${veh.label} · ${isEngaged ? "ENGAGING" : "INBOUND"}`,
-          "rgba(124, 45, 18, 0.92)",
-          "#fed7aa",
-          "#fb923c",
+          `${veh.label} · ${isEngaged ? "ENGAGING" : `HEAD-ON${speedTag}`}`,
+          isEngaged ? "rgba(136, 19, 55, 0.92)" : "rgba(124, 45, 18, 0.92)",
+          isEngaged ? "#ffe4e6" : "#fed7aa",
+          isEngaged ? "#fb7185" : "#fb923c",
           true
         );
 
@@ -300,19 +372,22 @@
         continue;
       }
 
-      // 4. Loitering Munition Field units (active trigger + even re-spacing peers) [ASM-021, ASM-026]
+      // 4. Loitering Munition Field units (visible convergence -> ring-overlap trigger -> sprint!)
       if (veh.kind === "loitering_munition" || veh.kind === "loitering_peer") {
         const rPx = veh.r_bubble_km * renderer.scale;
         const isPrimary = veh.kind === "loitering_munition";
 
-        // Activation bubble
         if (!isExpended && rPx >= 3) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, rPx, 0, Math.PI * 2);
           if (isEngaged) {
             ctx.fillStyle = "rgba(244, 63, 94, 0.22)";
-            ctx.strokeStyle = "rgba(251, 113, 133, 0.95)";
-            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = "rgba(251, 113, 133, 0.96)";
+            ctx.lineWidth = 2.0;
+          } else if (isTransiting) {
+            ctx.fillStyle = "rgba(251, 191, 36, 0.09)";
+            ctx.strokeStyle = "rgba(251, 191, 36, 0.75)";
+            ctx.lineWidth = 1.4;
           } else if (isRecovering) {
             ctx.fillStyle = "rgba(56, 189, 248, 0.08)";
             ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
@@ -321,14 +396,13 @@
             ctx.fillStyle = "rgba(251, 146, 60, 0.035)";
             ctx.strokeStyle = isPrimary
               ? "rgba(251, 146, 60, 0.45)"
-              : "rgba(251, 146, 60, 0.16)";
+              : "rgba(251, 146, 60, 0.18)";
             ctx.lineWidth = 0.9;
           }
           ctx.fill();
           ctx.stroke();
         }
 
-        // Triangle munition marker (or desaturated X when EXPENDED)
         if (isExpended) {
           ctx.strokeStyle = "#64748b";
           ctx.lineWidth = 1.6;
@@ -341,6 +415,8 @@
         } else {
           ctx.fillStyle = isEngaged
             ? "#fb7185"
+            : isTransiting
+            ? "#fbbf24"
             : isRecovering
             ? "#38bdf8"
             : isPrimary
@@ -365,10 +441,12 @@
             p.y,
             "left",
             18,
-            `${veh.label} · ${isEngaged ? "ENGAGING" : "CONVERGING"}`,
-            "rgba(136, 19, 55, 0.92)",
-            "#ffe4e6",
-            "#fb7185",
+            isEngaged
+              ? `${veh.label} · ENGAGING (${eff.v_weapon_knots.toFixed(0)} kt)`
+              : `${veh.label} · CONVERGING (${eff.v_loiter_knots.toFixed(0)} kt)`,
+            isEngaged ? "rgba(136, 19, 55, 0.92)" : "rgba(69, 26, 3, 0.92)",
+            isEngaged ? "#ffe4e6" : "#fde68a",
+            isEngaged ? "#fb7185" : "#fbbf24",
             true
           );
         } else if (veh.kind === "loitering_peer" && isRecovering && veh.id.endsWith("R1")) {

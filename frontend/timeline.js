@@ -1,8 +1,9 @@
 /**
- * Interactive Simulation Timeline Scrubber & Exposure Window Bar (Stage 1a + Stage 1b).
+ * Interactive Simulation Timeline Scrubber & Exposure / Interrogation Window Bar (Phase 1c.2).
  *
  * Manages Play/Pause, 1x / 10x / 60x / 300x playback speeds, manual scrubbing,
- * Exposure Window [0, t_exp] + Tracker Handoff marker, and live AOU / dwell readouts.
+ * Exposure Window [0, t_exp], Post-Exit Re-Acq Window, C2 Interrogation Buffer [t_handoff, t_engage_auth],
+ * and live AOU / state readouts.
  */
 
 (function (global) {
@@ -165,14 +166,13 @@
         remainingDwellS = 0;
       }
 
-      // Phase 1c.1 live AOU radius: bounded at r_0 inside [0, t_exp]; grows linearly ONLY after t_exp [ASM-011]
       const hasCue = this.result.delta_x_min_km > 0 && !this.result.has_coverage_gap;
       let aouRadiusKm = 0;
       let aouLocked = false;
       if (tr && hasCue && clampedT >= 0) {
-        if (tr.handoff_pass && clampedT >= tr.t_handoff_s) {
-          aouRadiusKm = tr.r_aou_at_handoff_km;
-          aouLocked = true;
+        if (tr.handoff_pass && clampedT >= tr.t_contact_s) {
+          aouRadiusKm = tr.r_aou_at_contact_km;
+          aouLocked = clampedT >= tr.t_handoff_s;
         } else if (clampedT <= tl.t_exp_s) {
           aouRadiusKm = tr.r0_aou_km;
         } else {
@@ -222,7 +222,7 @@
         if (
           e.code === "Space" &&
           document.activeElement &&
-          !["INPUT", "TEXTAREA", "BUTTON"].includes(document.activeElement.tagName)
+          !["INPUT", "TEXTAREA", "BUTTON", "SELECT"].includes(document.activeElement.tagName)
         ) {
           e.preventDefault();
           this.togglePlay();
@@ -287,9 +287,11 @@
       if (this.result.delta_x_min_km <= 0) {
         this.dom.exposureWindowFill.style.display = "none";
         if (this.dom.postExitWindowFill) this.dom.postExitWindowFill.style.display = "none";
+        if (this.dom.interrogationWindowFill) this.dom.interrogationWindowFill.style.display = "none";
         this.dom.markerEntry.style.display = "none";
         this.dom.markerExit.style.display = "none";
         if (this.dom.markerHandoff) this.dom.markerHandoff.style.display = "none";
+        if (this.dom.markerAuth) this.dom.markerAuth.style.display = "none";
         if (this.dom.markerNeutralized) this.dom.markerNeutralized.style.display = "none";
         this.dom.axisSummary.textContent =
           "Coverage Gap: No passive detection cue (t_exp = 0) · Handoff FAIL";
@@ -306,7 +308,7 @@
       this.dom.exposureWindowLabel.textContent =
         widthPct > 15 ? `Exposure (${formatDurationCompact(tl.t_exp_s)})` : "";
 
-      // Phase 1c.1 Post-Exit Re-Acquisition Window [t_exp, t_max_handoff] [ASM-012, ASM-028]
+      // Post-Exit Re-Acquisition Window [t_exp, t_max_handoff] [ASM-012, ASM-028]
       if (this.dom.postExitWindowFill && tr && tr.t_max_handoff_s > tl.t_exp_s + 1) {
         const maxPct = Math.min(100, ((tr.t_max_handoff_s - tl.t_start_s) / totalSpan) * 100);
         const postW = Math.max(0, maxPct - exitPct);
@@ -322,6 +324,26 @@
         }
       } else if (this.dom.postExitWindowFill) {
         this.dom.postExitWindowFill.style.display = "none";
+      }
+
+      // C2 Interrogation Buffer [t_handoff, t_engage_auth] [ASM-033]
+      if (this.dom.interrogationWindowFill && tr && tr.handoff_pass && tr.t_interrogate_s > 1) {
+        const hPct = Math.max(0, Math.min(100, ((tr.t_handoff_s - tl.t_start_s) / totalSpan) * 100));
+        const aPct = Math.max(0, Math.min(100, ((tr.t_engage_auth_s - tl.t_start_s) / totalSpan) * 100));
+        const intW = Math.max(0, aPct - hPct);
+        if (intW > 0.3) {
+          this.dom.interrogationWindowFill.style.display = "flex";
+          this.dom.interrogationWindowFill.style.left = `${hPct}%`;
+          this.dom.interrogationWindowFill.style.width = `${intW}%`;
+          if (this.dom.interrogationLabel) {
+            this.dom.interrogationLabel.textContent =
+              intW > 8 ? `Interrogate (${Math.round(tr.t_interrogate_s / 60)}m)` : "";
+          }
+        } else {
+          this.dom.interrogationWindowFill.style.display = "none";
+        }
+      } else if (this.dom.interrogationWindowFill) {
+        this.dom.interrogationWindowFill.style.display = "none";
       }
 
       this.dom.markerEntry.style.display = "block";
@@ -340,11 +362,21 @@
           tr.handoff_pass ? "handoff-pass" : "handoff-fail"
         }`;
         this.dom.markerHandoffLabel.textContent = tr.handoff_pass
-          ? `✓ ${tr.post_exit_reacq ? "Re-Acq" : "Handoff"} (${Math.round(tr.t_handoff_s / 60)}m)`
+          ? `✓ Lock (${Math.round(tr.t_handoff_s / 60)}m)`
           : `✕ ${tr.feasible ? "Late" : "Infeasible"}`;
       }
 
-      // Phase 1c deterministic Neutralized marker [ASM-022, ASM-023]
+      if (this.dom.markerAuth) {
+        if (tr && tr.handoff_pass && tr.t_interrogate_s > 0) {
+          const aPct = ((tr.t_engage_auth_s - tl.t_start_s) / totalSpan) * 100;
+          this.dom.markerAuth.style.display = "block";
+          this.dom.markerAuth.style.left = `${Math.max(2, Math.min(98, aPct))}%`;
+          this.dom.markerAuthLabel.textContent = `⚡ Auth (${Math.round(tr.t_engage_auth_s / 60)}m)`;
+        } else {
+          this.dom.markerAuth.style.display = "none";
+        }
+      }
+
       if (this.dom.markerNeutralized) {
         if (eff && eff.outcome && eff.outcome.engaged && eff.engagement_band) {
           const nPct = ((eff.engagement_band.t_neutralized_s - tl.t_start_s) / totalSpan) * 100;
@@ -386,8 +418,11 @@
         if (state.aou_radius_km <= 0) {
           this.dom.readoutAou.textContent = "—";
         } else {
+          const acquiring = tr && tr.handoff_pass && state.t_s >= tr.t_contact_s && state.t_s < tr.t_handoff_s;
           this.dom.readoutAou.textContent = state.aou_locked
             ? `${state.aou_radius_km.toFixed(1)} km (Locked)`
+            : acquiring
+            ? `${state.aou_radius_km.toFixed(1)} km (Acquiring)`
             : state.t_s <= tl.t_exp_s
             ? `${state.aou_radius_km.toFixed(1)} km (Bounded)`
             : `${state.aou_radius_km.toFixed(1)} km (Growing)`;
@@ -407,9 +442,16 @@
       if (neutralized) {
         badge.classList.add("status-neutralized");
         badge.textContent = "NEUTRALIZED";
+      } else if (state.evading) {
+        badge.classList.add("status-neutralized");
+        badge.textContent = `ENGAGED · EVADE ${Math.round(state.speed_knots)} KT`;
       } else if (tr && tr.handoff_pass && state.t_s >= tr.t_handoff_s) {
         badge.classList.add("status-handoff");
-        badge.textContent = `LOCKED · EVADE ${Math.round(state.speed_knots)} KT`;
+        badge.textContent =
+          state.t_s < tr.t_engage_auth_s ? "TRACKED · INTERROGATING" : "TRACKED · ENGAGE AUTH";
+      } else if (tr && tr.handoff_pass && state.t_s >= tr.t_contact_s) {
+        badge.classList.add("status-lost");
+        badge.textContent = "SONAR OVERLAP · ACQUIRING";
       } else if (state.status === "DETECTED") {
         badge.classList.add("status-detected");
         badge.textContent = "BARRIER DETECT";

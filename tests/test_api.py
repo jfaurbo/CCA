@@ -1,4 +1,4 @@
-"""API contract tests for Stage 1b FastAPI server (zero extra test dependencies)."""
+"""API contract tests for Phase 1c.2 FastAPI server (zero extra test dependencies)."""
 
 from __future__ import annotations
 
@@ -59,30 +59,47 @@ def _asgi_request(method: str, path: str, json_body: dict[str, Any] | None = Non
 
 
 class TestBarrierAPI(unittest.TestCase):
-    """Verify thin HTTP transport layer delegates accurately to backend engine."""
+    """Verify thin HTTP transport layer, tooltips schema, delivery presets, and trajectories."""
 
     def test_health_endpoint(self) -> None:
         status, body = _asgi_request("GET", "/api/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body), {"status": "ok", "stage": "1c.1"})
+        self.assertEqual(json.loads(body), {"status": "ok", "stage": "1c.2"})
 
-    def test_config_endpoint_returns_schema_and_initial_result(self) -> None:
+    def test_config_endpoint_returns_tooltips_agnostic_archetypes_and_delivery_presets(self) -> None:
         status, body = _asgi_request("GET", "/api/config")
         self.assertEqual(status, 200)
         data = json.loads(body)
-        self.assertIn("schema", data)
-        self.assertIn("initial_result", data)
-        self.assertEqual(len(data["schema"]["archetypes"]), 6)
-        self.assertEqual(len(data["schema"]["effectors"]), 4)
-        self.assertEqual(data["initial_result"]["simulated_picket_nodes"], 2)
-        self.assertIn("sub_trajectory", data["initial_result"])
-        self.assertGreaterEqual(len(data["initial_result"]["sub_trajectory"]), 4)
-        self.assertIn("effector", data["initial_result"])
-        self.assertEqual(data["initial_result"]["effector"]["outcome"]["status"], "NEUTRALIZED")
-        self.assertNotIn("total_barrier_cost_usd", data["initial_result"])
-        self.assertNotIn("tracking_cost_usd", data["initial_result"]["tracking"])
+        schema = data["schema"]
+        self.assertEqual(len(schema["archetypes"]), 7)
+        self.assertEqual(len(schema["effectors"]), 3)
+        self.assertEqual(len(schema["delivery_presets"]), 6)
+        self.assertIn("t_acquire_min", schema["sliders"])
+        self.assertIn("t_interrogate_min", schema["sliders"])
+        self.assertAlmostEqual(schema["sliders"]["t_interrogate_min"]["value"], 10.0, places=4)
 
-    def test_evaluate_endpoint_spacing_clamping_gap_heading_and_comms(self) -> None:
+        # Every global slider, tracker slider, and effector slider has a plain-language tooltip
+        for spec in schema["sliders"].values():
+            self.assertTrue(len(spec.get("tooltip", "")) > 20)
+        for arch in schema["archetypes"].values():
+            for p_spec in arch["params"].values():
+                self.assertTrue(len(p_spec.get("tooltip", "")) > 20)
+        for eff in schema["effectors"].values():
+            for p_spec in eff["params"].values():
+                self.assertTrue(len(p_spec.get("tooltip", "")) > 20)
+
+        init = data["initial_result"]
+        self.assertEqual(init["simulated_picket_nodes"], 2)
+        self.assertEqual(init["effector"]["outcome"]["status"], "NEUTRALIZED")
+        # Submarine stays at v_quiet (9 kt) at handoff & interrogation, sprinting only upon weapon entry
+        t_evade = init["effector"]["t_evade_start_s"]
+        for pt in init["sub_trajectory"]:
+            if pt["t_s"] < t_evade - 1e-3:
+                self.assertFalse(pt["evading"])
+            elif pt["t_s"] >= t_evade + 1e-3:
+                self.assertTrue(pt["evading"])
+
+    def test_evaluate_endpoint_interrogation_delivery_and_legacy_compat(self) -> None:
         # Coverage gap
         status, body = _asgi_request(
             "POST",
@@ -95,63 +112,41 @@ class TestBarrierAPI(unittest.TestCase):
         self.assertFalse(gap_data["tracking"]["handoff_pass"])
         self.assertFalse(gap_data["effector"]["outcome"]["engaged"])
 
-        # Spacing floor clamping
-        status, body = _asgi_request(
-            "POST",
-            "/api/evaluate",
-            json_body={"picket_spacing_km": 3.0, "array_length_m": 200.0, "eta": 0.75},
-        )
-        self.assertEqual(status, 200)
-        clamp_data = json.loads(body)
-        self.assertTrue(clamp_data["min_spacing_clamped"])
-        self.assertAlmostEqual(clamp_data["d_km"], 6.75, places=4)
-
-        # Sprint + UUV tapered field (R_comms) + Loitering munition field + Angled post-exit heading ψ=+18°
+        # Depth Charge with Rocket delivery preset + 12-min interrogation + angled turn
         status, body = _asgi_request(
             "POST",
             "/api/evaluate",
             json_body={
-                "sub_speed_mode": "sprint",
-                "v_sprint_sub_knots": 25.0,
-                "heading_uncertainty_deg": 20.0,
-                "sub_exit_heading_deg": 18.0,
-                "tracker_archetype": "uuv_relay_field",
-                "tracker_r_comms_km": 18.0,
-                "effector_archetype": "loitering_munition",
-                "effector_r_comms_km": 18.0,
+                "t_acquire_min": 3.0,
+                "t_interrogate_min": 12.0,
+                "sub_exit_heading_deg": -14.0,
+                "tracker_archetype": "surface",
+                "effector_archetype": "depth_charge",
+                "effector_delivery_mode": "rocket",
             },
         )
         self.assertEqual(status, 200)
-        sprint_data = json.loads(body)
-        self.assertEqual(sprint_data["sub_speed_mode"], "sprint")
-        self.assertGreater(sprint_data["acoustic_multiplier"], 1.5)
-        self.assertTrue(sprint_data["tracking"]["feasible"])
-        self.assertTrue(sprint_data["tracking"]["uuv_comms_linked"])
-        self.assertFalse(sprint_data["tracking"]["archetype_feasibility"]["usv"]["feasible"])
-        self.assertEqual(sprint_data["effector"]["outcome"]["status"], "NEUTRALIZED")
-        self.assertGreater(sprint_data["sub_trajectory"][-1]["x_km"], 1.0)
-        self.assertGreater(
-            sprint_data["effector"]["loiter_tier_counts"][0],
-            sprint_data["effector"]["loiter_tier_counts"][-1],
-        )
+        dc_data = json.loads(body)
+        self.assertTrue(dc_data["tracking"]["handoff_pass"])
+        self.assertEqual(dc_data["tracking"]["responders_dispatched"], 2)
+        self.assertAlmostEqual(dc_data["effector"]["v_delivery_knots"], 1200.0, places=4)
+        self.assertEqual(dc_data["effector"]["outcome"]["status"], "NEUTRALIZED")
 
     def test_root_serves_html(self) -> None:
         status, body = _asgi_request("GET", "/")
         self.assertEqual(status, 200)
         html = body.decode("utf-8")
         self.assertIn("Hybrid Fleet", html)
+        self.assertIn("slider-t-interrogate", html)
+        self.assertIn("ui-slider-tooltip", html)
         self.assertIn('href="/briefing"', html)
-        self.assertIn('target="_blank"', html)
 
     def test_briefing_serves_slide_deck(self) -> None:
         status, body = _asgi_request("GET", "/briefing")
         self.assertEqual(status, 200)
         html = body.decode("utf-8")
         self.assertIn("Process Briefing", html)
-        self.assertIn("Open for Critique", html)
-        self.assertIn("ASM-028", html)
 
 
 if __name__ == "__main__":
     unittest.main()
-

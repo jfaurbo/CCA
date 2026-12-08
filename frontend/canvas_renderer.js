@@ -736,6 +736,13 @@
       const effectiveSubX = neutralized ? eff.engagement_band.x_end_km : this.subState.x_km;
       const effectiveSubY = neutralized ? eff.engagement_band.y_end_km : this.subState.y_km;
       const headingDeg = effectiveT > tl.t_exp_s ? (tl.sub_exit_heading_deg || 0) : 0;
+      const acquiringNow = Boolean(
+        !neutralized &&
+          tr &&
+          tr.handoff_pass &&
+          this.subState.t_s >= tr.t_contact_s &&
+          this.subState.t_s < tr.t_handoff_s
+      );
       const trackerLocked = Boolean(
         !neutralized &&
           tr &&
@@ -743,6 +750,10 @@
           this.subState.t_s >= tr.t_handoff_s &&
           effectiveSubY <= tr.y_horizon_end_km + 0.5
       );
+      const interrogatingNow = Boolean(
+        trackerLocked && this.subState.t_s < tr.t_engage_auth_s
+      );
+      const evadingNow = Boolean(!neutralized && this.subState.evading);
 
       const pSub = this.worldToScreen(effectiveSubX, effectiveSubY);
 
@@ -844,23 +855,43 @@
       };
       const tagText = neutralized
         ? "YASEN-M · NEUTRALIZED"
-        : trackerLocked
+        : evadingNow
         ? `YASEN-M · EVADING ${Math.round(this.subState.speed_knots || this.result.v_evade_knots)} KT`
+        : interrogatingNow
+        ? "YASEN-M · TRACKED (INTERROGATING)"
+        : trackerLocked
+        ? `YASEN-M · TRACKED (${Math.round(this.subState.speed_knots || this.result.v_sub_knots)} KT)`
+        : acquiringNow
+        ? "YASEN-M · SONAR OVERLAP (ACQUIRING)"
         : statusTextMap[this.subState.status] || "YASEN-M";
       const bg = neutralized
         ? "rgba(67, 20, 7, 0.90)"
+        : evadingNow
+        ? "rgba(124, 45, 18, 0.92)"
         : trackerLocked
         ? "rgba(6, 78, 59, 0.92)"
+        : acquiringNow
+        ? "rgba(69, 26, 3, 0.92)"
         : detected
         ? "rgba(136, 19, 55, 0.92)"
         : this.subState.status === "BYPASSED"
         ? "rgba(127, 29, 29, 0.88)"
         : "rgba(15, 23, 42, 0.88)";
-      const fg = neutralized ? "#fed7aa" : trackerLocked ? "#a7f3d0" : detected ? "#ffe4e6" : "#cbd5e1";
-      const border = neutralized
+      const fg = neutralized || evadingNow
+        ? "#fed7aa"
+        : trackerLocked
+        ? "#a7f3d0"
+        : acquiringNow
+        ? "#fde68a"
+        : detected
+        ? "#ffe4e6"
+        : "#cbd5e1";
+      const border = neutralized || evadingNow
         ? "#fb923c"
         : trackerLocked
         ? "#34d399"
+        : acquiringNow
+        ? "#fbbf24"
         : detected
         ? "#ff5c5c"
         : "rgba(148, 163, 184, 0.45)";

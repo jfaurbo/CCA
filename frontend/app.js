@@ -1,10 +1,11 @@
 /**
- * Stage 1b.v2 + Phase 1c Application Orchestrator.
+ * Phase 1c.2 Application Orchestrator.
  *
  * - 4 right-panel tabs (Threat, Capabilities, Outputs, Setup).
- * - Clickable canvas elements jump directly to matching tab & dropdown.
- * - Tracking (6 archetypes) and Effector (4 archetypes) dropdown accordions show ONLY their own controls.
- * - All physics, feasibility, handoff, derived engagement band, P_eff, and even re-spacing live in Python.
+ * - Plain-language hover tooltips on every slider and control (#ui-slider-tooltip).
+ * - 7 platform-agnostic tracking capabilities & 3 consolidated effectors (Torpedo, Depth Charge, Loitering).
+ * - 6-preset Delivery Mechanism dropdown + fine-tune delivery speed slider on delivered effectors.
+ * - 10-minute C2 interrogation buffer + sonar time-to-acquire sequence wired end-to-end.
  */
 
 (function () {
@@ -82,6 +83,18 @@
       format: (v) => `${Number(v).toFixed(1)} min`,
       parse: (v) => Number(v),
     },
+    t_acquire_min: {
+      input: $("slider-t-acquire"),
+      label: $("val-t-acquire"),
+      format: (v) => `${Number(v).toFixed(1)} min`,
+      parse: (v) => Number(v),
+    },
+    t_interrogate_min: {
+      input: $("slider-t-interrogate"),
+      label: $("val-t-interrogate"),
+      format: (v) => `${Number(v).toFixed(1)} min`,
+      parse: (v) => Number(v),
+    },
     t_recover_min: {
       input: $("slider-t-recover"),
       label: $("val-t-recover"),
@@ -92,15 +105,82 @@
 
   let defaultSchema = null;
   let subSpeedMode = "quiet";
-  let selectedArchetypeId = "usv";
+  let selectedArchetypeId = "surface";
   let selectedEffectorId = "torpedo";
   let picketOpen = false;
   let archetypeValues = {};
   let effectorValues = {};
+  let effectorDeliveryModes = {};
   let showStage1bOverlay = true;
   let showPhase1cOverlay = true;
   let evalRequestSeq = 0;
   let debounceTimer = null;
+
+  /* ---------------- Plain-Language Hover Tooltip Manager ---------------- */
+  const sliderTooltipEl = $("ui-slider-tooltip");
+  let activeTipAnchor = null;
+
+  function escapeAttr(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  function positionSliderTooltip(anchorEl) {
+    if (!sliderTooltipEl || !anchorEl) return;
+    const rect = anchorEl.getBoundingClientRect();
+    const sidePanel = document.querySelector(".side-panel");
+    const panelRect = sidePanel ? sidePanel.getBoundingClientRect() : null;
+
+    sliderTooltipEl.hidden = false;
+    const tipRect = sliderTooltipEl.getBoundingClientRect();
+
+    let left = rect.left;
+    let top = rect.top - tipRect.height - 8;
+
+    // If inside the right side-panel on desktop, float cleanly just to the left of the panel so it never clips or covers sliders!
+    if (panelRect && rect.left >= panelRect.left - 8 && panelRect.left > tipRect.width + 20) {
+      left = panelRect.left - tipRect.width - 12;
+      top = Math.max(12, Math.min(window.innerHeight - tipRect.height - 12, rect.top - 4));
+    } else {
+      if (top < 10) top = rect.bottom + 8;
+      left = Math.max(10, Math.min(window.innerWidth - tipRect.width - 10, left));
+    }
+
+    sliderTooltipEl.style.left = `${Math.round(left)}px`;
+    sliderTooltipEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function showTooltipFor(target) {
+    const anchor = target && target.closest ? target.closest("[data-tooltip]") : null;
+    if (!anchor || !anchor.dataset.tooltip) {
+      if (sliderTooltipEl) sliderTooltipEl.hidden = true;
+      activeTipAnchor = null;
+      return;
+    }
+    if (anchor !== activeTipAnchor) {
+      activeTipAnchor = anchor;
+      sliderTooltipEl.textContent = anchor.dataset.tooltip;
+    }
+    positionSliderTooltip(anchor);
+  }
+
+  document.addEventListener("pointerover", (e) => showTooltipFor(e.target));
+  document.addEventListener("pointerout", (e) => {
+    if (!activeTipAnchor) return;
+    const next = e.relatedTarget;
+    if (!next || !activeTipAnchor.contains(next)) {
+      activeTipAnchor = null;
+      if (sliderTooltipEl) sliderTooltipEl.hidden = true;
+    }
+  });
+  document.addEventListener("focusin", (e) => showTooltipFor(e.target));
+  document.addEventListener("focusout", () => {
+    activeTipAnchor = null;
+    if (sliderTooltipEl) sliderTooltipEl.hidden = true;
+  });
 
   /* ---------------- Tab Management ---------------- */
   const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
@@ -135,6 +215,14 @@
     el.classList.add("highlight-pulse");
     el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     window.setTimeout(() => el.classList.remove("highlight-pulse"), 1100);
+  }
+
+  const jumpInterrogateBtn = $("btn-jump-interrogate");
+  if (jumpInterrogateBtn) {
+    jumpInterrogateBtn.addEventListener("click", () => {
+      activateTab("setup");
+      pulseElement($("row-t-interrogate"));
+    });
   }
 
   function setPicketAccordionOpen(open) {
@@ -211,11 +299,15 @@
       exposureWindowLabel: $("exposure-window-label"),
       postExitWindowFill: $("post-exit-window-fill"),
       postExitLabel: $("post-exit-label"),
+      interrogationWindowFill: $("interrogation-window-fill"),
+      interrogationLabel: $("interrogation-label"),
       markerEntry: $("marker-entry"),
       markerExit: $("marker-exit"),
       markerExitLabel: $("marker-exit-label"),
       markerHandoff: $("marker-handoff"),
       markerHandoffLabel: $("marker-handoff-label"),
+      markerAuth: $("marker-auth"),
+      markerAuthLabel: $("marker-auth-label"),
       markerNeutralized: $("marker-neutralized"),
       markerNeutralizedLabel: $("marker-neutralized-label"),
       playheadNeedle: $("playhead-needle"),
@@ -263,7 +355,6 @@
     $("btn-mode-sprint").classList.toggle("active", subSpeedMode === "sprint");
 
     $("row-v-quiet").hidden = subSpeedMode !== "quiet";
-    // Sprint/evade speed slider remains visible in both modes since sub evades straight at v_evade on lock [ASM-009]
     $("row-v-sprint-sub").hidden = false;
 
     const vQuiet = Number(GLOBAL_SLIDERS.v_quiet_knots.input.value);
@@ -286,16 +377,25 @@
 
   function updateGlobalLabels() {
     for (const cfg of Object.values(GLOBAL_SLIDERS)) {
-      cfg.label.textContent = cfg.format(cfg.input.value);
+      if (cfg.input && cfg.label) {
+        cfg.label.textContent = cfg.format(cfg.input.value);
+      }
     }
     const L = Number(GLOBAL_SLIDERS.array_length_m.input.value);
     const d = Number(GLOBAL_SLIDERS.picket_spacing_km.input.value);
     const eta = Number(GLOBAL_SLIDERS.eta.input.value);
     $("picket-summary-line").textContent = `L=${L.toFixed(0)}m · d=${d.toFixed(1)}km · η=${eta.toFixed(2)}`;
+
+    const tAcq = Number(GLOBAL_SLIDERS.t_acquire_min.input.value);
+    const tInt = Number(GLOBAL_SLIDERS.t_interrogate_min.input.value);
+    const c2El = $("cap-c2-readout");
+    if (c2El) {
+      c2El.textContent = `${tAcq.toFixed(1)}m acq + ${tInt.toFixed(1)}m C2 ▸`;
+    }
     updateSpeedModeUI();
   }
 
-  /* ---------------- Dropdown Accordions: Tracking Archetypes ---------------- */
+  /* ---------------- Dropdown Accordions: Agnostic Tracking Capabilities ---------------- */
   function buildArchetypeAccordions(schema) {
     const listEl = $("archetype-accordion-list");
     listEl.innerHTML = "";
@@ -315,6 +415,7 @@
       headerBtn.type = "button";
       headerBtn.className = "accordion-header";
       headerBtn.id = `acc-btn-${archId}`;
+      headerBtn.dataset.tooltip = arch.summary;
       headerBtn.innerHTML =
         `<div class="acc-title-wrap">` +
         `<span class="acc-dot"></span>` +
@@ -339,11 +440,12 @@
       for (const [pk, spec] of Object.entries(arch.params)) {
         const row = document.createElement("div");
         row.className = "slider-row";
+        row.dataset.tooltip = spec.tooltip || spec.description;
         const valId = `val-${archId}-${pk}`;
         const inputId = `slider-${archId}-${pk}`;
         row.innerHTML =
           `<div class="slider-header">` +
-          `<label for="${inputId}">${spec.label} <span class="asm-mini">${spec.assumption_id}</span></label>` +
+          `<label for="${inputId}">${spec.label} <span class="info-tip">ⓘ</span> <span class="asm-mini">${spec.assumption_id}</span></label>` +
           `<span class="slider-value mono" id="${valId}">${formatParamValue(spec.value, spec.unit, pk)}</span>` +
           `</div>` +
           `<input type="range" id="${inputId}" min="${spec.min_val}" max="${spec.max_val}" step="${spec.step}" value="${spec.value}" />`;
@@ -383,17 +485,20 @@
     syncAccordionStates();
   }
 
-  /* ---------------- Dropdown Accordions: Phase 1c Effectors ---------------- */
+  /* ---------------- Dropdown Accordions: Two-Stage Effectors & Delivery ---------------- */
   function buildEffectorAccordions(schema) {
     const listEl = $("effector-accordion-list");
     listEl.innerHTML = "";
     effectorValues = {};
+    effectorDeliveryModes = {};
+    const presets = schema.delivery_presets || {};
 
     for (const [effId, eff] of Object.entries(schema.effectors)) {
       effectorValues[effId] = {};
       for (const [pk, spec] of Object.entries(eff.params)) {
         effectorValues[effId][pk] = spec.value;
       }
+      effectorDeliveryModes[effId] = eff.default_delivery_mode || schema.default_delivery_mode || "surface";
 
       const item = document.createElement("div");
       item.className = "accordion-item effector-accordion";
@@ -403,6 +508,7 @@
       headerBtn.type = "button";
       headerBtn.className = "accordion-header";
       headerBtn.id = `acc-eff-btn-${effId}`;
+      headerBtn.dataset.tooltip = eff.summary;
       headerBtn.innerHTML =
         `<div class="acc-title-wrap">` +
         `<span class="acc-dot dot-effector"></span>` +
@@ -424,14 +530,53 @@
       desc.textContent = eff.summary;
       body.appendChild(desc);
 
+      // 6-Preset Delivery Mechanism Dropdown for Torpedo & Depth Charge [ASM-034]
+      if (eff.mode === "delivered_effector" && Object.keys(presets).length > 0) {
+        const delivRow = document.createElement("div");
+        delivRow.className = "delivery-select-row";
+        delivRow.dataset.tooltip =
+          "Select how the weapon is carried to the water drop point ahead of the submarine (Sub-Surface Slow/Fast, Surface 30 kt, Rotary Wing, Fixed Wing, or Rocket). Sets Delivery Speed automatically; once in the water, the munition's own speed takes over.";
+
+        const selectId = `select-deliv-${effId}`;
+        let optsHtml = "";
+        for (const [pKey, pSpec] of Object.entries(presets)) {
+          const sel = pKey === effectorDeliveryModes[effId] ? " selected" : "";
+          optsHtml += `<option value="${escapeAttr(pKey)}"${sel}>${pSpec.label}</option>`;
+        }
+        delivRow.innerHTML =
+          `<div class="slider-header">` +
+          `<label for="${selectId}">Delivery Mechanism <span class="info-tip">ⓘ</span> <span class="asm-mini">ASM-034</span></label>` +
+          `</div>` +
+          `<select id="${selectId}" class="delivery-select">${optsHtml}</select>`;
+
+        const selectEl = delivRow.querySelector("select");
+        selectEl.addEventListener("change", () => {
+          const chosen = selectEl.value;
+          effectorDeliveryModes[effId] = chosen;
+          const pSpec = presets[chosen];
+          if (pSpec) {
+            effectorValues[effId].v_delivery_knots = pSpec.speed_knots;
+            const vInput = document.getElementById(`slider-eff-${effId}-v_delivery_knots`);
+            const vLabel = document.getElementById(`val-eff-${effId}-v_delivery_knots`);
+            if (vInput) vInput.value = String(pSpec.speed_knots);
+            if (vLabel) vLabel.textContent = formatParamValue(pSpec.speed_knots, "kt", "v_delivery_knots");
+          }
+          selectedEffectorId = effId;
+          syncEffectorStates();
+          evaluateCurrentInputs();
+        });
+        body.appendChild(delivRow);
+      }
+
       for (const [pk, spec] of Object.entries(eff.params)) {
         const row = document.createElement("div");
         row.className = "slider-row";
+        row.dataset.tooltip = spec.tooltip || spec.description;
         const valId = `val-eff-${effId}-${pk}`;
         const inputId = `slider-eff-${effId}-${pk}`;
         row.innerHTML =
           `<div class="slider-header">` +
-          `<label for="${inputId}">${spec.label} <span class="asm-mini">${spec.assumption_id}</span></label>` +
+          `<label for="${inputId}">${spec.label} <span class="info-tip">ⓘ</span> <span class="asm-mini">${spec.assumption_id}</span></label>` +
           `<span class="slider-value mono" id="${valId}">${formatParamValue(spec.value, spec.unit, pk)}</span>` +
           `</div>` +
           `<input type="range" id="${inputId}" min="${spec.min_val}" max="${spec.max_val}" step="${spec.step}" value="${spec.value}" />`;
@@ -483,10 +628,10 @@
       body.hidden = !isSelected;
       btn.setAttribute("aria-expanded", String(isSelected));
       btn.disabled = !isFeasible && !isSelected;
-      btn.title = !isFeasible ? feas.reason : `${arch.name} — Click to select & adjust`;
+      btn.dataset.tooltip = !isFeasible ? `${arch.name}: ${feas.reason}` : arch.summary;
 
       if (feas) {
-        sub.textContent = `R_eff ${feas.r_track_eff_km.toFixed(1)} km · ${arch.sensor_type} · ${arch.assumption_id}`;
+        sub.textContent = `R_track ${feas.r_track_eff_km.toFixed(1)} km · ${arch.sensor_type}`;
         if (!isFeasible) {
           reasonEl.textContent = feas.reason;
           reasonEl.hidden = false;
@@ -499,6 +644,7 @@
 
   function syncEffectorStates(effFeasMap = null) {
     if (!defaultSchema) return;
+    const presets = defaultSchema.delivery_presets || {};
     for (const [effId, eff] of Object.entries(defaultSchema.effectors)) {
       const item = $(`acc-eff-${effId}`);
       const btn = $(`acc-eff-btn-${effId}`);
@@ -518,10 +664,13 @@
       btn.setAttribute("aria-expanded", String(isSelected));
 
       const vals = effectorValues[effId] || {};
+      const dMode = effectorDeliveryModes[effId] || "surface";
+      const dShort = presets[dMode] ? presets[dMode].short_label : "Surface";
+      const vDeliv = vals.v_delivery_knots !== undefined ? vals.v_delivery_knots : 30;
       sub.textContent =
         eff.mode === "loitering_field"
-          ? `R_loiter ${(vals.r_loiter_km || 3.5).toFixed(1)} km · P_eff ${Math.round((vals.p_eff || 0.5) * 100)}% · ${eff.assumption_id}`
-          : `Offset ${(vals.delivery_offset_km || 0).toFixed(0)} km · P_eff ${Math.round((vals.p_eff || 0.5) * 100)}% · ${eff.assumption_id}`;
+          ? `R_loiter ${(vals.r_loiter_km || 3.5).toFixed(1)} km · v_loit ${(vals.v_loiter_knots || 8).toFixed(0)} kt · P_eff ${Math.round((vals.p_eff || 0.5) * 100)}%`
+          : `${dShort} (${Number(vDeliv).toFixed(0)} kt) · P_eff ${Math.round((vals.p_eff || 0.5) * 100)}%`;
 
       if (feas && !isFeasible) {
         reasonEl.textContent = feas.reason;
@@ -550,7 +699,12 @@
     if (activeTrk.standby_offset_km !== undefined) payload.tracker_standby_offset_km = activeTrk.standby_offset_km;
 
     const activeEff = effectorValues[selectedEffectorId] || {};
+    if (effectorDeliveryModes[selectedEffectorId]) {
+      payload.effector_delivery_mode = effectorDeliveryModes[selectedEffectorId];
+    }
+    if (activeEff.v_delivery_knots !== undefined) payload.effector_v_delivery_knots = activeEff.v_delivery_knots;
     if (activeEff.delivery_offset_km !== undefined) payload.effector_delivery_offset_km = activeEff.delivery_offset_km;
+    if (activeEff.r_delivery_km !== undefined) payload.effector_r_delivery_km = activeEff.r_delivery_km;
     if (activeEff.r_launch_km !== undefined) payload.effector_r_launch_km = activeEff.r_launch_km;
     if (activeEff.r_engage_km !== undefined) payload.effector_r_engage_km = activeEff.r_engage_km;
     if (activeEff.v_weapon_knots !== undefined) payload.effector_v_weapon_knots = activeEff.v_weapon_knots;
@@ -566,7 +720,7 @@
   function applySchemaDefaults(schema) {
     defaultSchema = schema;
     subSpeedMode = "quiet";
-    selectedArchetypeId = schema.default_archetype || "usv";
+    selectedArchetypeId = schema.default_archetype || "surface";
     selectedEffectorId = schema.default_effector || "torpedo";
 
     if (schema.threat && schema.threat.name) {
@@ -574,11 +728,20 @@
     }
     for (const [key, cfg] of Object.entries(GLOBAL_SLIDERS)) {
       const spec = schema.sliders[key];
-      if (!spec) continue;
+      if (!spec || !cfg.input) continue;
       cfg.input.min = String(spec.min_val);
       cfg.input.max = String(spec.max_val);
       cfg.input.step = String(spec.step);
       cfg.input.value = String(spec.value);
+    }
+
+    // Wire plain-language hover tooltips from schema onto static HTML slider rows!
+    for (const rowEl of document.querySelectorAll(".slider-row[data-slider-key]")) {
+      const sKey = rowEl.dataset.sliderKey;
+      const spec = schema.sliders[sKey];
+      if (spec && (spec.tooltip || spec.description)) {
+        rowEl.dataset.tooltip = spec.tooltip || spec.description;
+      }
     }
 
     buildArchetypeAccordions(schema);
@@ -603,9 +766,7 @@
     hPill.className = `layer-pill handoff-pill ${tr.handoff_pass ? "pass" : "fail"}`;
     hDot.className = `pill-dot ${tr.handoff_pass ? "dot-pass" : "dot-fail"}`;
     $("header-handoff-text").textContent = tr.handoff_pass
-      ? tr.post_exit_reacq
-        ? `PASS · POST-EXIT (+${(tr.handoff_margin_s / 60).toFixed(1)}m)`
-        : `PASS (+${(tr.handoff_margin_s / 60).toFixed(1)}m)`
+      ? `${tr.post_exit_reacq ? "PASS · POST-EXIT" : "PASS"} (${tr.responders_dispatched}u)`
       : tr.handoff_status.replace("FAIL_", "FAIL · ").replace(/_/g, " ");
 
     const oPill = $("header-outcome-pill");
@@ -619,8 +780,8 @@
     // Persistent Status Strip
     $("strip-handoff").className = `status-strip-item ${tr.handoff_pass ? "pass" : "fail"}`;
     $("strip-handoff-val").textContent = tr.handoff_pass
-      ? tr.post_exit_reacq
-        ? "PASS (POST)"
+      ? tr.responders_dispatched === 2
+        ? "PASS (2u)"
         : "PASS"
       : "FAIL";
     $("strip-outcome").className = `status-strip-item ${eff.outcome.engaged ? "engaged" : "fail"}`;
@@ -642,17 +803,17 @@
         : "PASS"
       : "FAIL";
     $("out-handoff-sub").textContent = tr.handoff_pass
-      ? `t_h ${formatHeroTime(tr.t_handoff_s)} ≤ t_max ${formatHeroTime(tr.t_max_handoff_s)}`
+      ? `lock ${formatHeroTime(tr.t_handoff_s)} ≤ max ${formatHeroTime(tr.t_max_handoff_s)}`
       : tr.handoff_status.replace("FAIL_", "").replace(/_/g, " ");
 
     const oCard = $("kpi-outcome-card");
     oCard.className = `hero-kpi kpi-outcome ${eff.outcome.engaged ? "engaged" : "fail"}`;
     $("out-effector-status").textContent = eff.outcome.engaged ? "NEUTRALIZED" : "FAILED";
     $("out-effector-sub").textContent = eff.outcome.engaged
-      ? `t_neut +${(eff.engagement_band.t_neutralized_s / 60).toFixed(1)}m · vs ${result.v_evade_knots.toFixed(0)} kt evade`
+      ? `t_neut +${(eff.engagement_band.t_neutralized_s / 60).toFixed(1)}m · ${eff.delivery_label}`
       : eff.outcome.status.replace(/_/g, " ");
 
-    // Phase 1c.1 Derived Band, Dwell & P_eff Telemetry
+    // Engagement Band, Delivery, Head-On Advantage & Dwell Telemetry
     $("out-band-depth").textContent = eff.engagement_band.active
       ? `${eff.engagement_band.band_depth_km.toFixed(2)} km`
       : "—";
@@ -671,41 +832,48 @@
     $("out-effector-env").textContent =
       eff.mode === "loitering_field"
         ? eff.loiter_sizing_summary
-        : `${eff.launch_distance_km.toFixed(1)} / ${eff.max_envelope_km.toFixed(1)} km`;
+        : `${eff.delivery_label} ${eff.launch_distance_km.toFixed(1)}/${eff.r_delivery_km.toFixed(0)} km`;
 
-    // Even Re-Spacing metric
-    if (eff.loiter_initial_spacing_km && eff.loiter_respaced_spacing_km) {
+    // Head-On Advantage or Field Re-Spacing metric
+    if (eff.mode === "delivered_effector" && eff.homing && eff.head_on_launch_advantage_km > 0) {
+      $("out-respace-metric").textContent = `+${eff.head_on_launch_advantage_km.toFixed(1)} km head-on gain`;
+    } else if (eff.loiter_initial_spacing_km && eff.loiter_respaced_spacing_km) {
       $("out-respace-metric").textContent = `${eff.loiter_initial_spacing_km.toFixed(1)} → ${eff.loiter_respaced_spacing_km.toFixed(1)} km`;
     } else if (tr.uuv_initial_spacing_km && tr.uuv_respaced_spacing_km) {
       $("out-respace-metric").textContent = `${tr.uuv_initial_spacing_km.toFixed(1)} → ${tr.uuv_respaced_spacing_km.toFixed(1)} km`;
     } else {
-      $("out-respace-metric").textContent = `N/A (t_rec ${(eff.t_recover_s / 60).toFixed(0)}m)`;
+      $("out-respace-metric").textContent = `Direct drop (t_rec ${(eff.t_recover_s / 60).toFixed(0)}m)`;
     }
 
     // Behind-Picket Tracking Telemetry
     $("out-sizing-summary").textContent = tr.calculated_sizing_summary;
     $("out-opt-spacing").textContent =
-      tr.optimal_lateral_spacing_km > 0 ? `${tr.optimal_lateral_spacing_km.toFixed(1)} km` : "Infeasible";
+      tr.pickets_per_station > 0
+        ? `${tr.pickets_per_station.toFixed(1)} pickets (${tr.station_spacing_km.toFixed(0)} km)`
+        : "Infeasible";
     $("out-aou-handoff").textContent = result.has_coverage_gap
       ? "Unbounded"
-      : `${tr.r_aou_at_handoff_km.toFixed(1)} km`;
+      : `${tr.r_aou_at_contact_km.toFixed(1)} km`;
     $("out-r-track").textContent = `${tr.r_track_eff_km.toFixed(1)} km (${tr.sensor_type})`;
     $("out-t-handoff").textContent = result.has_coverage_gap
       ? "—"
-      : `${formatHeroTime(tr.t_handoff_s)} / ${formatHeroTime(tr.t_max_handoff_s)}`;
+      : `${formatHeroTime(tr.t_handoff_s)} → ${formatHeroTime(tr.t_engage_auth_s)}`;
 
     const commsEl = $("out-comms-status");
     if (commsEl) {
       if (tr.uuv_comms_linked !== null) {
         commsEl.textContent = tr.uuv_comms_linked
-          ? `UUV LINKED (R ${tr.r_comms_km.toFixed(0)} km)`
-          : `UUV SURF/±${result.inputs.heading_uncertainty_deg.toFixed(0)}°`;
+          ? `SUB LINKED (R ${tr.r_comms_km.toFixed(0)} km)`
+          : `SUB SURF/±${result.inputs.heading_uncertainty_deg.toFixed(0)}°`;
       } else if (eff.loiter_comms_linked !== null) {
         commsEl.textContent = eff.loiter_comms_linked
           ? `LOIT LINKED (R ${eff.r_comms_km.toFixed(0)} km)`
           : `LOIT UNCOUPLED (±${result.inputs.heading_uncertainty_deg.toFixed(0)}°)`;
       } else {
-        commsEl.textContent = `Direct C2 (ψ ${psi > 0 ? "+" : ""}${psi.toFixed(0)}°)`;
+        commsEl.textContent =
+          tr.responders_dispatched === 2
+            ? `2-Unit Pincer (±${result.inputs.heading_uncertainty_deg.toFixed(0)}°)`
+            : `1 Responder (ψ ${psi > 0 ? "+" : ""}${psi.toFixed(0)}°)`;
       }
     }
 
@@ -786,10 +954,12 @@
   }
 
   for (const cfg of Object.values(GLOBAL_SLIDERS)) {
-    cfg.input.addEventListener("input", scheduleEvaluation);
+    if (cfg.input) {
+      cfg.input.addEventListener("input", scheduleEvaluation);
+    }
   }
 
-  // [ASM-030] One-click random post-exit heading sampler within [-Δψ, +Δψ]
+  // One-click random post-exit heading sampler within [-Δψ, +Δψ]
   const btnRandHeading = $("btn-randomize-heading");
   if (btnRandHeading) {
     btnRandHeading.addEventListener("click", () => {
@@ -807,6 +977,7 @@
     updateSpeedModeUI();
     evaluateCurrentInputs();
   });
+
   $("btn-mode-sprint").addEventListener("click", () => {
     if (subSpeedMode === "sprint") return;
     subSpeedMode = "sprint";
@@ -814,37 +985,46 @@
     evaluateCurrentInputs();
   });
 
-  $("btn-zoom-in").addEventListener("click", () => renderer.zoomBy(1.22));
-  $("btn-zoom-out").addEventListener("click", () => renderer.zoomBy(1 / 1.22));
+  // Floating Canvas Toolbar Controls
+  $("btn-zoom-in").addEventListener("click", () => renderer.zoomBy(1.25));
+  $("btn-zoom-out").addEventListener("click", () => renderer.zoomBy(1 / 1.25));
   $("btn-fit-view").addEventListener("click", () => renderer.fitCorridor());
-  $("toggle-rnom").addEventListener("change", (e) => renderer.setShowRNom(e.target.checked));
+
+  $("toggle-rnom").addEventListener("change", (e) => {
+    renderer.setShowRNom(e.target.checked);
+  });
+
   $("toggle-stage1b-overlay").addEventListener("change", (e) => {
-    showStage1bOverlay = e.target.checked;
+    showStage1bOverlay = Boolean(e.target.checked);
     renderer.render();
   });
+
   $("toggle-phase1c-overlay").addEventListener("change", (e) => {
-    showPhase1cOverlay = e.target.checked;
+    showPhase1cOverlay = Boolean(e.target.checked);
     renderer.render();
   });
 
   $("btn-reset-defaults").addEventListener("click", () => {
     if (!defaultSchema) return;
+    timeline.setPlaying(false);
+    renderer.hasAutoFitted = false;
     applySchemaDefaults(defaultSchema);
     evaluateCurrentInputs();
   });
 
-  async function init() {
+  async function bootstrap() {
     try {
       const resp = await fetch("/api/config");
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const payload = await resp.json();
-      applySchemaDefaults(payload.schema);
-      renderOutputs(payload.initial_result);
+      const config = await resp.json();
+      applySchemaDefaults(config.schema);
+      renderOutputs(config.initial_result);
+      renderer.fitCorridor();
     } catch (err) {
-      console.error("Bootstrap error:", err);
+      console.error("Failed to bootstrap application:", err);
       $("engine-sync-badge").textContent = "Offline";
     }
   }
 
-  init();
+  bootstrap();
 })();
